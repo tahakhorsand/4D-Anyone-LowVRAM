@@ -1,5 +1,3 @@
-"""PTS-aware canonical video decoding and encoding."""
-
 from __future__ import annotations
 
 import itertools
@@ -22,7 +20,6 @@ AUTO_DOWNSAMPLE_FPS = tuple(
 SAMPLING_POLICY = INFERENCE.temporal_sampling_policy
 INTEGER_RATIO_TOLERANCE = 1e-3
 
-
 def validate_required_video_codecs() -> None:
     missing = []
     for codec in ("libx264", "libx264rgb"):
@@ -36,14 +33,7 @@ def validate_required_video_codecs() -> None:
             "Install a PyAV build with libx264 and libx264rgb support."
         )
 
-
 def choose_canonical_fps(input_rate: Fraction) -> Fraction:
-    """Keep the source rate unless it supports clean integer downsampling.
-
-    High-frame-rate sources may be reduced to an exact 24/25/30-family
-    divisor (48 -> 24, 50 -> 25, 60 -> 30, 120 -> 30). Rates without such a
-    divisor, including 40 FPS, are preserved exactly.
-    """
 
     if input_rate <= 0:
         raise VideoContractError(f"Input frame rate must be positive, got {input_rate}.")
@@ -60,16 +50,13 @@ def choose_canonical_fps(input_rate: Fraction) -> Fraction:
 
     return input_rate
 
-
 def _stream_rate(stream: av.video.stream.VideoStream) -> Fraction:
     for value in (stream.average_rate, stream.guessed_rate, stream.base_rate):
         if value is not None and value > 0:
             return Fraction(value.numerator, value.denominator)
     raise VideoContractError("The input video does not declare a usable frame rate.")
 
-
 def _normalize_rotation_degrees(raw: object) -> int:
-    """Normalize a display-matrix rotation to a supported CCW quarter turn."""
 
     try:
         rotation = int(round(float(raw))) % 360
@@ -79,26 +66,21 @@ def _normalize_rotation_degrees(raw: object) -> int:
         raise VideoContractError(f"Unsupported video rotation metadata: {raw!r} degrees.")
     return rotation
 
-
 def _rotation_degrees(stream: av.video.stream.VideoStream) -> int:
     return _normalize_rotation_degrees(stream.metadata.get("rotate", "0"))
 
-
 def _frame_rotation_degrees(frame: av.VideoFrame, metadata_rotation: int) -> int:
-    """Prefer FFmpeg display-matrix side data over the legacy rotate tag."""
 
     frame_rotation = getattr(frame, "rotation", 0)
     if frame_rotation is None or float(frame_rotation) == 0.0:
         return metadata_rotation
     return _normalize_rotation_degrees(frame_rotation)
 
-
 def _frame_timestamp(frame: av.VideoFrame, stream: av.video.stream.VideoStream, index: int) -> Fraction:
     if frame.pts is not None and frame.time_base is not None:
         return Fraction(frame.pts * frame.time_base)
     rate = _stream_rate(stream)
     return Fraction(index, 1) / rate
-
 
 def _frame_to_rgb(frame: av.VideoFrame, rotation_degrees: int) -> np.ndarray:
     rgb = frame.to_ndarray(format="rgb24")
@@ -110,7 +92,6 @@ def _frame_to_rgb(frame: av.VideoFrame, rotation_degrees: int) -> np.ndarray:
         rgb = np.rot90(rgb, k=3)
     return np.ascontiguousarray(rgb)
 
-
 @dataclass(frozen=True)
 class CanonicalFrame:
     rgb: np.ndarray
@@ -119,10 +100,8 @@ class CanonicalFrame:
     source_timestamp: Fraction
     canonical_timestamp: Fraction
 
-
 @dataclass(frozen=True)
 class ClipInfo:
-    """Input provenance and raster information without decoded pixel storage."""
 
     source_path: Path
     fps: Fraction
@@ -138,7 +117,6 @@ class ClipInfo:
     @property
     def fps_den(self) -> int:
         return self.fps.denominator
-
 
 @dataclass(frozen=True)
 class CanonicalClip:
@@ -185,9 +163,7 @@ class CanonicalClip:
 
     def metadata(self) -> dict:
         return {
-            # The subprocess boundary only needs source identity, not a
-            # machine-specific absolute path. Keep the file-protocol payload
-            # safe to share by storing the basename.
+
             "source_path": self.source_path.name,
             "source_size_bytes": self.source_size_bytes,
             "source_mtime_ns": self.source_mtime_ns,
@@ -219,7 +195,6 @@ class CanonicalClip:
     def write_metadata(self, path: str | Path) -> None:
         Path(path).write_text(json.dumps(self.metadata(), indent=2, sort_keys=True) + "\n")
 
-
 @dataclass(frozen=True)
 class _DecodedFrame:
     rgb: np.ndarray
@@ -228,7 +203,6 @@ class _DecodedFrame:
     timestamp: Fraction
     time_base: Fraction
     rotation_degrees: int
-
 
 def _decode_frames(
     container: av.container.InputContainer,
@@ -259,13 +233,11 @@ def _decode_frames(
             rotation_degrees=frame_rotation,
         )
 
-
 def validate_clip_options(
     *,
     start_time: float,
     fps: str | int | float | Fraction | None,
 ) -> Fraction | None:
-    """Validate clip options without video I/O and normalize the requested FPS."""
 
     if not math.isfinite(start_time) or start_time < 0:
         raise VideoContractError(f"start_time must be non-negative, got {start_time}.")
@@ -279,7 +251,6 @@ def validate_clip_options(
         raise VideoContractError(f"Target fps must be positive, got {rate}.")
     return rate
 
-
 def decode_canonical_clip(
     video_path: str | Path,
     *,
@@ -287,7 +258,6 @@ def decode_canonical_clip(
     start_time: float = 0.0,
     fps: str | int | float | Fraction | None = None,
 ) -> CanonicalClip:
-    """Decode one canonical clip, selecting frames by source presentation time."""
 
     path = Path(video_path).expanduser().resolve()
     if not path.is_file():
@@ -338,11 +308,7 @@ def decode_canonical_clip(
 
         max_error = Fraction(3, 4) / output_rate
         if target_index < num_frames:
-            # A faster canonical clock can legitimately select the final source
-            # frame more than once, just as it may reuse frames in the middle of
-            # the clip. Stop once the nearest-frame error exceeds the same gap
-            # bound enforced below; that remains a short-input failure rather
-            # than temporal padding.
+
             while target_index < num_frames and abs(current.timestamp - targets[target_index]) <= max_error:
                 if selected and current.index < selected[-1].index:
                     raise VideoContractError("Temporal sampling produced non-monotonic source-frame order.")
@@ -396,9 +362,7 @@ def decode_canonical_clip(
         rotation_degrees=selected[0].rotation_degrees,
     )
 
-
 def write_lossless_video(clip: CanonicalClip, path: str | Path) -> Path:
-    """Write an FFV1 working video. A subsequent decode must be RGB-identical."""
 
     output_path = Path(path).expanduser().resolve()
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -406,8 +370,7 @@ def write_lossless_video(clip: CanonicalClip, path: str | Path) -> Path:
         stream = container.add_stream("ffv1", rate=clip.fps)
         stream.width = clip.width
         stream.height = clip.height
-        # FFV1 does not expose 8-bit GBR planar. BGR0 is an exact 8-bit RGB
-        # representation (the fourth byte is padding) and round-trips to rgb24.
+
         stream.pix_fmt = "bgr0"
         for index, canonical_frame in enumerate(clip.frames):
             frame = av.VideoFrame.from_ndarray(canonical_frame.rgb, format="rgb24")
@@ -420,14 +383,7 @@ def write_lossless_video(clip: CanonicalClip, path: str | Path) -> Path:
     verify_lossless_video(clip, output_path)
     return output_path
 
-
 def write_gvhmr_video(clip: CanonicalClip, path: str | Path) -> Path:
-    """Write the frame-counted, RGB-lossless MP4 consumed by GVHMR.
-
-    GVHMR's imageio metadata probe cannot determine the frame count of an
-    FFV1 Matroska stream. ``libx264rgb`` in lossless mode preserves every RGB
-    byte while placing an exact frame count in the MP4 index.
-    """
 
     output_path = Path(path).expanduser().resolve()
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -454,14 +410,12 @@ def write_gvhmr_video(clip: CanonicalClip, path: str | Path) -> Path:
         )
     return output_path
 
-
 def verify_lossless_video(clip: CanonicalClip, path: str | Path) -> None:
     decoded = iter_rgb_video(path)
     sentinel = object()
     for index, (actual, expected) in enumerate(itertools.zip_longest(decoded, clip.rgb_frames, fillvalue=sentinel)):
         if actual is sentinel or expected is sentinel or not np.array_equal(actual, expected):
             raise VideoContractError(f"Lossless working-video verification failed at frame {index}.")
-
 
 def write_video(
     frames: Iterator[np.ndarray] | tuple[np.ndarray, ...],
@@ -471,7 +425,6 @@ def write_video(
     crf: int = 18,
     preset: str = "medium",
 ) -> Path:
-    """Encode RGB frames as a broadly playable H.264 MP4."""
 
     output_path = Path(path).expanduser().resolve()
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -499,9 +452,7 @@ def write_video(
             container.mux(packet)
     return output_path
 
-
 def iter_rgb_video(path: str | Path) -> Iterator[np.ndarray]:
-    """Stream RGB frames without interpreting or resampling timestamps."""
 
     video_path = Path(path).expanduser().resolve()
     with av.open(str(video_path), mode="r") as container:
@@ -510,9 +461,7 @@ def iter_rgb_video(path: str | Path) -> Iterator[np.ndarray]:
         for frame in container.decode(container.streams.video[0]):
             yield np.ascontiguousarray(frame.to_ndarray(format="rgb24"))
 
-
 def read_rgb_video(path: str | Path, *, expected_frames: int | None = None) -> tuple[np.ndarray, ...]:
-    """Decode an RGB video without interpreting or resampling its timestamps."""
 
     frames = tuple(iter_rgb_video(path))
     if expected_frames is not None and len(frames) != expected_frames:
@@ -521,9 +470,7 @@ def read_rgb_video(path: str | Path, *, expected_frames: int | None = None) -> t
         )
     return frames
 
-
 def load_canonical_working_clip(video_path: str | Path, metadata_path: str | Path) -> CanonicalClip:
-    """Rehydrate the canonical clip inside a short-lived worker."""
 
     video_path = Path(video_path).expanduser().resolve()
     metadata = json.loads(Path(metadata_path).read_text())

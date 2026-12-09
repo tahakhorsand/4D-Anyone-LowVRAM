@@ -1,5 +1,3 @@
-"""Per-view VAE execution and publication for generation stages."""
-
 from __future__ import annotations
 
 import gc
@@ -9,7 +7,7 @@ from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from copy import deepcopy
 from fractions import Fraction
 from pathlib import Path
-from threading import BoundedSemaphore, Event
+from threading import BoundedSemaphore, Event, Lock
 from typing import TYPE_CHECKING, TypeVar
 
 import numpy as np
@@ -27,42 +25,51 @@ LOGGER = logging.getLogger("fdanyone")
 
 Output = TypeVar("Output")
 
-
 def _bf16_autocast():
     import torch
 
     return torch.autocast(device_type="cuda", dtype=torch.bfloat16)
 
-
 def _rgb_frames(video: Tensor) -> tuple[np.ndarray, ...]:
-    """Freeze the released CUDA scaling boundary before CPU publication."""
 
     scaled = video.detach().float().add_(1.0).mul_(127.5).clamp_(0.0, 255.0).to(device="cpu")
     return tuple(
         scaled[:, frame_index].permute(1, 2, 0).numpy().astype(np.uint8) for frame_index in range(scaled.shape[1])
     )
 
-
 class VaeExecutor:
-    """Run independent views on an ordered CUDA device pool.
 
-    Each worker owns one model replica and processes a deterministic strided
-    subset of camera indices. Models return to CPU between stages so the same
-    replicas can be reused without competing with the DiT for device memory.
-    """
-
-    def __init__(self, model: WanVideoVAE38, devices: tuple[str, ...]) -> None:
+    def __init__(
+        self,
+        model: WanVideoVAE38,
+        devices: tuple[str, ...],
+        *,
+        tiled: bool = INFERENCE.tiled_vae,
+        tile_size: tuple[int, int] = INFERENCE.vae_tile_size,
+        tile_stride: tuple[int, int] = INFERENCE.vae_tile_stride,
+    ) -> None:
         if not devices:
             raise FourDAnyoneError("VAE execution requires at least one CUDA device.")
         self.devices = devices
+        self.tiled = bool(tiled)
+        self.tile_size = tuple(tile_size)
+        self.tile_stride = tuple(tile_stride)
         self._models = [model]
         self.last_peak_vram_bytes: dict[str, dict[str, int]] = {}
 
     @classmethod
-    def load(cls, path: str | Path, devices: tuple[str, ...]) -> VaeExecutor:
+    def load(
+        cls,
+        path: str | Path,
+        devices: tuple[str, ...],
+        *,
+        tiled: bool = INFERENCE.tiled_vae,
+        tile_size: tuple[int, int] = INFERENCE.vae_tile_size,
+        tile_stride: tuple[int, int] = INFERENCE.vae_tile_stride,
+    ) -> VaeExecutor:
         from fdanyone.model.loader import load_vae
 
-        return cls(load_vae(path), devices)
+        return cls(load_vae(path), devices, tiled=tiled, tile_size=tile_size, tile_stride=tile_stride)
 
     @property
     def latent_channels(self) -> int:
@@ -131,43 +138,38 @@ class VaeExecutor:
                 for future in futures:
                     future.cancel()
                 raise
-        # Do not let a completed worker release cached mappings while a peer is
-        # still executing.  This raced with expandable segments in low-memory
-        # multi-GPU inference.  Join every worker before serial cache cleanup.
+
         for worker_index in range(worker_count):
             torch.cuda.set_device(int(self.devices[worker_index].removeprefix("cuda:")))
             torch.cuda.empty_cache()
         self.last_peak_vram_bytes = peaks
 
-    @staticmethod
-    def _encode_view(model: WanVideoVAE38, video: Tensor, device: str) -> Tensor:
+    def _encode_view(self, model: WanVideoVAE38, video: Tensor, device: str) -> Tensor:
         import torch
 
-        if INFERENCE.tiled_vae:
-            tile_size = tuple(size * model.upsampling_factor for size in INFERENCE.vae_tile_size)
-            tile_stride = tuple(stride * model.upsampling_factor for stride in INFERENCE.vae_tile_stride)
+        if self.tiled:
+            tile_size = tuple(size * model.upsampling_factor for size in self.tile_size)
+            tile_stride = tuple(stride * model.upsampling_factor for stride in self.tile_stride)
             batched = video.unsqueeze(0).to(dtype=torch.bfloat16, device="cpu")
             return model.tiled_encode(batched, device, tile_size, tile_stride)
         batched = video.unsqueeze(0).to(dtype=torch.bfloat16, device=device)
         return model.encode_view(batched)
 
-    @staticmethod
-    def _decode_view(model: WanVideoVAE38, latent: Tensor, device: str) -> Tensor:
+    def _decode_view(self, model: WanVideoVAE38, latent: Tensor, device: str) -> Tensor:
         import torch
 
-        if INFERENCE.tiled_vae:
+        if self.tiled:
             batched = latent.unsqueeze(0).to(dtype=torch.bfloat16, device="cpu")
             return model.tiled_decode(
                 batched,
                 device,
-                INFERENCE.vae_tile_size,
-                INFERENCE.vae_tile_stride,
+                self.tile_size,
+                self.tile_stride,
             )
         batched = latent.unsqueeze(0).to(dtype=torch.bfloat16, device=device)
         return model.decode_view(batched)
 
     def encode(self, videos: Tensor) -> Tensor:
-        """Encode CPU-resident views and gather latents by input index."""
 
         import torch
 
@@ -187,7 +189,7 @@ class VaeExecutor:
         self._run_workers(num_views=videos.shape[0], operation=operation)
         if any(output is None for output in outputs):
             raise RuntimeError("VAE encode completed without every canonical view.")
-        return torch.stack(outputs)  # type: ignore[arg-type]
+        return torch.stack(outputs)
 
     def _decode_and_publish(
         self,
@@ -205,6 +207,8 @@ class VaeExecutor:
         slots = BoundedSemaphore(worker_count)
         sink_futures: list[Future[Output] | None] = [None] * num_views
         stopped = Event()
+        progress_lock = Lock()
+        decoded_counter = [0]
 
         with ThreadPoolExecutor(max_workers=worker_count, thread_name_prefix="video-codec") as codec_pool:
 
@@ -225,10 +229,16 @@ class VaeExecutor:
                             return
                         slots.acquire()
                         try:
+                            with progress_lock:
+                                decoded_counter[0] += 1
+                                done_num = decoded_counter[0]
+                            LOGGER.info("Decoding target camera %02d (%d/%d)...", index, done_num, num_views)
                             decoded = self._decode_view(model, latents[index], device)
                             device_video = decoded[0].detach()
                             rgb_frames = _rgb_frames(device_video)
                             del decoded, device_video
+                            if worker_count == 1:
+                                torch.cuda.empty_cache()
                             future = codec_pool.submit(
                                 sink,
                                 index,
@@ -255,25 +265,25 @@ class VaeExecutor:
         video_root.mkdir(parents=True, exist_ok=False)
 
         def publish(camera_id: int, rgb_frames: tuple[np.ndarray, ...]) -> Path:
-            LOGGER.info("Publishing target camera %02d", camera_id)
-            return write_video(
+            LOGGER.info("Writing target video %02d.mp4...", camera_id)
+            path = write_video(
                 iter(rgb_frames),
                 video_root / f"{camera_id:02d}.mp4",
                 fps,
                 crf=INFERENCE.target_h264_crf,
                 preset=INFERENCE.h264_preset,
             )
+            LOGGER.info("Published target video %02d.mp4", camera_id)
+            return path
 
         return self._decode_and_publish(latents, publish)
 
     def release_replicas(self) -> None:
-        """Keep one CPU model while releasing stage-local parallel replicas."""
 
         del self._models[1:]
         gc.collect()
 
     def close(self) -> None:
-        """Release all CPU replicas after the final VAE stage."""
 
         self._models.clear()
         gc.collect()

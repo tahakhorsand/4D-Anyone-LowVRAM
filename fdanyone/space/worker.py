@@ -1,5 +1,3 @@
-"""Execute the ordinary inference entrypoint in an owned, cancellable process."""
-
 from __future__ import annotations
 
 import json
@@ -8,14 +6,11 @@ import sys
 import traceback
 from pathlib import Path
 
-
 def write_status(path: Path, message: str, fraction: float, **fields) -> None:
-    """Readers always see one complete status document."""
 
     temporary = path.with_suffix(".tmp")
     temporary.write_text(json.dumps({"message": message, "fraction": fraction, **fields}) + "\n")
     temporary.replace(path)
-
 
 class ProgressHandler(logging.Handler):
     def __init__(self, path: Path):
@@ -24,7 +19,6 @@ class ProgressHandler(logging.Handler):
 
     def emit(self, record: logging.LogRecord) -> None:
         write_status(self.path, record.getMessage(), float(record.fraction))
-
 
 def main(request_path: str) -> int:
     request = Path(request_path)
@@ -46,7 +40,6 @@ def main(request_path: str) -> int:
     finally:
         logger.removeHandler(handler)
     return 0
-
 
 if __name__ == "__main__":
     raise SystemExit(main(sys.argv[1]))

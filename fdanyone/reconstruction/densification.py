@@ -1,11 +1,9 @@
-"""Point updates over flat tensors, including Adam state migration."""
-
 import math
+import os
 
 import torch
 
 from .gaussian import rotation4
-
 
 class Topology:
     def __init__(
@@ -59,6 +57,56 @@ class Topology:
         self.xyz_lr_final = xyz_lr_final
         self.spatial_scale, self.duration, self.interval = spatial_scale, duration, interval
         self.sh_threshold = self.sh_gradient_threshold
+        self.mask_box = None
+        self.focus_box = None
+        self.active_spatial_mask = None
+
+    def set_mask_box(self, bounds_min, bounds_max):
+        if bounds_min is None or bounds_max is None:
+            self.mask_box = None
+            return
+        self.mask_box = (tuple(float(v) for v in bounds_min), tuple(float(v) for v in bounds_max))
+
+    def set_focus_box(self, bounds_min, bounds_max):
+        if bounds_min is None or bounds_max is None:
+            self.focus_box = None
+            return
+        self.focus_box = (tuple(float(v) for v in bounds_min), tuple(float(v) for v in bounds_max))
+
+    def set_spatial_tile_mask(self, mask):
+        self.active_spatial_mask = mask
+
+    def _inside_box(self, xyz, box):
+        if box is None:
+            return None
+        bmin = xyz.new_tensor(box[0])
+        bmax = xyz.new_tensor(box[1])
+        return (xyz >= bmin).all(-1) & (xyz <= bmax).all(-1)
+
+    def _outside_mask_box(self, xyz):
+        if self.mask_box is None:
+            return None
+        inside = self._inside_box(xyz, self.mask_box)
+        return ~inside
+
+    def active_gaussian_mask(self, model):
+        mask = self._inside_box(model.xyz, self.focus_box)
+        if self.active_spatial_mask is not None and len(self.active_spatial_mask) == len(model):
+            mask = self.active_spatial_mask if mask is None else (mask & self.active_spatial_mask)
+        return mask
+
+    @torch.no_grad()
+    def mask_inactive_gradients(self, model):
+        active = self.active_gaussian_mask(model)
+        if active is None:
+            return
+        inactive = ~active
+        if not inactive.any():
+            return
+        for name in model.names:
+            param = getattr(model, name)
+            if param.grad is not None:
+                param.grad[inactive] = 0
 
     @torch.no_grad()
     def clip_sh(self, model):
@@ -99,7 +147,12 @@ class Topology:
             | too_large
             | (model.radius <= self.min_screen_radius)
         )
-        # The reference records max-screen counts but does not remove those points.
+        outside = self._outside_mask_box(model.xyz)
+        if outside is not None:
+            remove = remove | outside
+        active = self.active_gaussian_mask(model)
+        if active is not None:
+            remove = remove & active
         if remove.all():
             raise RuntimeError("Pruning would remove every Gaussian; inspect initialization and masks")
         count = int(remove.sum())
@@ -108,21 +161,84 @@ class Topology:
         return count
 
     @torch.no_grad()
+    def prune_importance(self, model, optimizer, step):
+        target_points = int(os.environ.get("FDANYONE_IMPORTANCE_TARGET", "1500000") or 1500000)
+        if target_points <= 0 or len(model) <= target_points:
+            return 0
+        if step > self.prune_until - 2000 or step % (self.densify_every * 5) != 0:
+            return 0
+        excess = len(model) - target_points
+        budget = min(excess, max(1, int(len(model) * 0.03)))
+        opacity = model.opacity.sigmoid()[:, 0]
+        spatial_vol = model.scale.exp().prod(dim=-1)
+        temporal_span = model.time_scale.exp()[:, 0]
+        importance = opacity * spatial_vol * temporal_span
+        avg = (model.gradient_sum / model.observations).nan_to_num(nan=0)
+        protected = (avg >= self.gradient_threshold) & (model.observations >= 1)
+        active = self.active_gaussian_mask(model)
+        if active is not None:
+            protected = protected | (~active)
+        score = torch.where(protected, torch.full_like(importance, float("inf")), importance)
+        finite_count = int(torch.isfinite(score).sum())
+        if finite_count <= 1:
+            return 0
+        k = min(budget, finite_count - 1)
+        if k <= 0:
+            return 0
+        _, drop_idx = torch.topk(score, k=k, largest=False)
+        keep = torch.ones(len(model), dtype=torch.bool, device=model.xyz.device)
+        keep[drop_idx] = False
+        if not keep.any():
+            return 0
+        optimizer.resize(model, keep)
+        return int(k)
+
+    @torch.no_grad()
     def densify(self, model, optimizer):
+        max_points = int(os.environ.get("FDANYONE_MAX_GAUSSIANS", "2500000") or 2500000)
+        if max_points > 0 and len(model) >= max_points:
+            return 0, 0
         avg = (model.gradient_sum / model.observations).nan_to_num(nan=0)
         small = model.scale.exp().amax(-1) <= self.size_threshold * self.spatial_scale
         selected = small & (avg >= self.gradient_threshold)
+        active = self.active_gaussian_mask(model)
+        if active is not None:
+            selected = selected & active
         count_clone = int(selected.sum())
+        if max_points > 0 and len(model) + count_clone > max_points:
+            allowed = max(0, max_points - len(model))
+            if allowed == 0:
+                count_clone = 0
+            else:
+                idx = torch.where(selected)[0][:allowed]
+                selected = torch.zeros_like(selected)
+                selected[idx] = True
+                count_clone = int(selected.sum())
         if count_clone:
             additions = {name: getattr(model, name)[selected].clone() for name in model.names}
             if math.isinf(self.sh_threshold) or not model.degree:
                 additions["sh"].zero_()
             optimizer.resize(model, torch.ones(len(model), dtype=torch.bool, device=model.xyz.device), additions)
+            del additions
+        if max_points > 0 and len(model) >= max_points:
+            return count_clone, 0
         avg = (model.gradient_sum / model.observations).nan_to_num(nan=0)
         selected = (model.scale.exp().amax(-1) > self.size_threshold * self.spatial_scale) & (
             avg >= self.gradient_threshold
         )
+        active = self.active_gaussian_mask(model)
+        if active is not None:
+            selected = selected & active
         count_split = int(selected.sum())
+        if max_points > 0 and len(model) + count_split > max_points:
+            allowed = max(0, max_points - len(model))
+            if allowed == 0:
+                count_split = 0
+            else:
+                idx = torch.where(selected)[0][:allowed]
+                selected = torch.zeros_like(selected)
+                selected[idx] = True
+                count_split = int(selected.sum())
         if count_split:
             additions = {
                 name: getattr(model, name)[selected].repeat((2,) + (1,) * (getattr(model, name).ndim - 1))
@@ -137,13 +253,30 @@ class Topology:
             additions["scale"], additions["time_scale"] = logs[:, :3], logs[:, 3:]
             if math.isinf(self.sh_threshold) or not model.degree:
                 additions["sh"].zero_()
-            optimizer.resize(model, ~selected, additions)
+            if self.mask_box is not None or self.focus_box is not None:
+                keep_add = torch.ones(len(additions["xyz"]), dtype=torch.bool, device=additions["xyz"].device)
+                outside_add = self._outside_mask_box(additions["xyz"])
+                if outside_add is not None:
+                    keep_add = keep_add & (~outside_add)
+                inside_focus = self._inside_box(additions["xyz"], self.focus_box)
+                if inside_focus is not None:
+                    keep_add = keep_add & inside_focus
+                if not keep_add.all():
+                    additions = {name: value[keep_add] for name, value in additions.items()}
+                    if not len(additions["xyz"]):
+                        additions = None
+            if additions is not None:
+                optimizer.resize(model, ~selected, additions)
+                del additions
+            else:
+                optimizer.resize(model, ~selected, None)
+                count_split = 0
         return count_clone, count_split
 
     @torch.no_grad()
     def update(self, model, optimizer, step):
         self.clip_sh(model)
-        # The original first pre-optimizer hook has no updated points yet.
+        self.mask_inactive_gradients(model)
         if step > 0 and step % self.densify_every == 0:
             fraction = min(step / self.lr_steps, 1)
             lr = (
@@ -159,17 +292,21 @@ class Topology:
             model.degree = min(model.degree + 1, self.sh_degree)
         changed = False
         counts = dict(pruned=0, cloned=0, split=0)
-        if (
-            self.densify_from < step <= self.densify_until
-            and step % self.opacity_reset_every
-            and step % self.densify_every == 0
-        ):
+        allow_densify = self.densify_from < step <= self.densify_until or (
+            self.focus_box is not None and 0 < step < self.prune_until
+        )
+        if allow_densify and step % self.opacity_reset_every and step % self.densify_every == 0:
             counts["pruned"] = self.prune(model, optimizer)
             counts["cloned"], counts["split"] = self.densify(model, optimizer)
             changed = True
         elif self.densify_until < step < self.prune_until and step % self.densify_every == 0:
             counts["pruned"] = self.prune(model, optimizer)
             changed = True
+        if step > self.densify_from and step < self.prune_until:
+            imp_pruned = self.prune_importance(model, optimizer, step)
+            if imp_pruned:
+                counts["pruned"] += imp_pruned
+                changed = True
         if changed:
             model.reset_statistics()
             optimizer.replace(model, "time", model.time.clamp(-self.interval, self.duration + self.interval))

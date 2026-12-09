@@ -1,14 +1,11 @@
-"""Periodic calibrated camera paths, sampled only at trained scene times."""
-
 import json
 from pathlib import Path
 
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-
 def orbit(cameras, times, *, anchor=0, half=False):
-    """Blend an ordered camera ring periodically, including across its seam."""
+
     count = len(cameras)
     if count < 4 or not 0 <= anchor < count:
         raise ValueError("Orbit requires at least four ordered cameras and a valid anchor")
@@ -34,7 +31,6 @@ def orbit(cameras, times, *, anchor=0, half=False):
         camera = dict(cameras[anchor], K=k.tolist(), w2c=np.linalg.inv(pose).tolist())
         records.append(dict(camera=camera, time=float(time)))
     return records
-
 
 def trajectory(cameras, times, kind, fixed_time=None, anchor=0):
     times = np.asarray(times, dtype=np.float64)

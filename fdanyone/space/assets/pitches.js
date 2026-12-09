@@ -1,85 +1,211 @@
-const fields = element.querySelector('.pitch-fields');
+const cardsRoot = element.querySelector('.layer-cards');
 const row = element.querySelector('.layer-count');
-const count = row.querySelector('input');
-let dirty = false;
+const count = row.querySelector('input[type="range"]');
+const countInput = row.querySelector('input.slider-value');
+
+const LAYER_SPECS = [
+  {key: 'pitch', labelKey: 'pitch_label', min: () => props.min_pitch ?? -15, max: () => props.max_pitch ?? 45, suffix: '°'},
+  {key: 'views', labelKey: 'views_label', min: () => 1, max: () => 48, suffix: ''},
+  {key: 'start_yaw', labelKey: 'start_yaw_label', min: () => -180, max: () => 180, suffix: '°'},
+  {key: 'yaw_span', labelKey: 'yaw_span_label', min: () => 1, max: () => 360, suffix: '°'},
+];
+
+function toAsciiDigits(text) {
+  return String(text)
+    .replace(/[۰-۹]/g, ch => String(ch.charCodeAt(0) - 0x06f0))
+    .replace(/[٠-٩]/g, ch => String(ch.charCodeAt(0) - 0x0660));
+}
+
+function getLayers() {
+  return Array.isArray(props.value) && props.value.length
+    ? props.value
+    : [{pitch: 15, views: 6, start_yaw: 0, yaw_span: 360}];
+}
+
+function createSliderRow(spec, layerIndex) {
+  const rowEl = document.createElement('div');
+  rowEl.className = 'inline-slider layer-slider';
+  rowEl.dataset.field = spec.key;
+  rowEl.dataset.layer = String(layerIndex);
+  const labelSpan = document.createElement('span');
+  labelSpan.className = 'slider-label';
+  labelSpan.innerHTML = props[spec.labelKey] || spec.key;
+  const track = document.createElement('span');
+  track.className = 'slider-track';
+  const rail = document.createElement('span');
+  rail.className = 'slider-rail';
+  const range = document.createElement('input');
+  range.type = 'range';
+  range.step = '1';
+  rail.append(range);
+  const numInput = document.createElement('input');
+  numInput.type = 'text';
+  numInput.inputMode = spec.min() < 0 ? 'text' : 'numeric';
+  numInput.className = 'slider-value';
+  track.append(rail, numInput);
+  rowEl.append(labelSpan, track);
+
+  const commit = nextVal => {
+    const layers = getLayers().map(item => ({...item}));
+    const min = spec.min();
+    const max = spec.max();
+    const clamped = Math.max(min, Math.min(max, Math.round(nextVal)));
+    if (layers[layerIndex][spec.key] === clamped) {
+      update();
+      return;
+    }
+    layers[layerIndex][spec.key] = clamped;
+    props.value = layers;
+    update();
+    const pitches = layers.map(l => l.pitch);
+    if (new Set(pitches).size === pitches.length) trigger('input');
+  };
+
+  range.addEventListener('input', () => {
+    if (range.disabled) return;
+    commit(Number(range.value));
+  });
+
+  numInput.addEventListener('focus', () => {
+    if (numInput.disabled) return;
+    const layers = getLayers();
+    numInput.value = String(layers[layerIndex]?.[spec.key] ?? spec.min());
+    numInput.select();
+  });
+
+  numInput.addEventListener('keydown', event => {
+    if (event.key === 'Enter') { event.preventDefault(); numInput.blur(); }
+    if (event.key === 'Escape') { numInput.value = ''; numInput.blur(); }
+  });
+
+  numInput.addEventListener('blur', () => {
+    if (numInput.disabled) { update(); return; }
+    let raw = toAsciiDigits(numInput.value).trim();
+    if (spec.suffix && raw.endsWith(spec.suffix)) raw = raw.slice(0, -spec.suffix.length);
+    raw = raw.replace(/[°\s,]+$/g, '').trim();
+    const parsed = Number(raw);
+    if (!raw || !Number.isFinite(parsed)) { update(); return; }
+    commit(parsed);
+  });
+
+  return rowEl;
+}
 
 function update() {
-  const pitches = props.value;
-  count.value = pitches.length;
-  count.max = props.max_layers;
-  count.disabled = props.interactive === false;
-  count.setAttribute('aria-valuetext', String(pitches.length));
-  row.querySelector('output').textContent = pitches.length;
-  row.style.setProperty('--range-progress', `${(Number(count.value) - 1) / (props.max_layers - 1) * 100}%`);
-  row.style.setProperty('--tick-count', props.max_layers);
-  row.classList.toggle('disabled', count.disabled);
-  fields.style.setProperty('--pitch-columns', pitches.length);
-  while (fields.children.length > pitches.length) fields.lastElementChild.remove();
-  pitches.forEach((value, i) => {
-    if (!fields.children[i]) {
-      const label = document.createElement('label');
-      const input = document.createElement('input');
-      input.type = 'number'; input.step = 1; input.required = true;
-      input.dataset.pitch = i;
-      input.setAttribute('aria-label', `Pitch ${i + 1} In Degrees`);
-      label.append(input);
-      fields.append(label);
+  const layers = getLayers();
+  const maxLayers = Number(props.max_layers ?? 5);
+  const disabled = props.interactive === false;
+  count.value = layers.length;
+  count.max = maxLayers;
+  count.disabled = disabled;
+  count.setAttribute('aria-valuetext', String(layers.length));
+  if (document.activeElement !== countInput) countInput.value = String(layers.length);
+  countInput.disabled = disabled;
+  row.style.setProperty('--range-progress', `${(Number(count.value) - 1) / Math.max(1, maxLayers - 1) * 100}%`);
+  row.style.setProperty('--tick-count', maxLayers);
+  row.classList.toggle('disabled', disabled);
+
+  while (cardsRoot.children.length > layers.length) cardsRoot.lastElementChild.remove();
+  const pitches = layers.map(l => l.pitch);
+
+  layers.forEach((layer, idx) => {
+    let card = cardsRoot.children[idx];
+    if (!card) {
+      card = document.createElement('div');
+      card.className = 'layer-card';
+      const header = document.createElement('div');
+      header.className = 'layer-card-header';
+      const title = document.createElement('span');
+      title.className = 'layer-card-title';
+      const meta = document.createElement('span');
+      meta.className = 'layer-card-meta';
+      header.append(title, meta);
+      card.append(header);
+      LAYER_SPECS.forEach(spec => card.append(createSliderRow(spec, idx)));
+      cardsRoot.append(card);
     }
-    const input = fields.children[i].querySelector('input');
-    input.min = props.min_pitch; input.max = props.max_pitch;
-    input.title = `Layer ${i + 1} · ${props.min_pitch}° To ${props.max_pitch}°`;
-    if (document.activeElement !== input) input.value = value ?? '';
-    input.style.width = `${Math.max(1, input.value.length)}ch`;
-    input.disabled = count.disabled;
-    input.setCustomValidity(pitches.some((other, index) => index !== i && other === value)
-      ? 'Use a different angle for each layer.' : '');
+    const showHeader = layers.length > 1;
+    const header = card.querySelector('.layer-card-header');
+    header.hidden = !showHeader;
+    header.querySelector('.layer-card-title').textContent = `Layer ${idx + 1}`;
+    header.querySelector('.layer-card-meta').textContent = `${layer.pitch}° · ${layer.views} view${layer.views === 1 ? '' : 's'}`;
+    card.classList.toggle('multi', showHeader);
+
+    const dupPitch = pitches.filter(p => p === layer.pitch).length > 1;
+    LAYER_SPECS.forEach(spec => {
+      const rowEl = card.querySelector(`.layer-slider[data-field="${spec.key}"]`);
+      const range = rowEl.querySelector('input[type="range"]');
+      const numInput = rowEl.querySelector('input.slider-value');
+      const min = spec.min();
+      const max = spec.max();
+      const val = Number(layer[spec.key] ?? min);
+      range.min = min;
+      range.max = max;
+      range.value = val;
+      range.disabled = disabled;
+      const text = `${val}${spec.suffix}`;
+      range.setAttribute('aria-label', `Layer ${idx + 1} ${spec.key}`);
+      range.setAttribute('aria-valuetext', text);
+      if (document.activeElement !== numInput) numInput.value = text;
+      numInput.disabled = disabled;
+      const isInvalid = spec.key === 'pitch' && dupPitch;
+      numInput.classList.toggle('invalid', isInvalid);
+      numInput.title = isInvalid ? 'Use a different pitch angle for each layer' : '';
+      const fraction = max > min ? Math.max(0, Math.min(1, (val - min) / (max - min))) : 0;
+      rowEl.style.setProperty('--range-progress', `${fraction * 100}%`);
+      rowEl.classList.toggle('disabled', disabled);
+    });
   });
-  if (count.disabled) dirty = false;
+
+  const totalViews = layers.reduce((sum, l) => sum + Number(l.views || 0), 0);
   const total = element.closest('#settings-grid')?.querySelector('.camera-view-count');
-  if (total) total.textContent = `${pitches.length * props.views} views in total`;
+  if (total) total.textContent = `${totalViews} view${totalViews === 1 ? '' : 's'} in total`;
 }
 
-function changeCount() {
-  if (count.disabled || !Number.isFinite(count.valueAsNumber)) return;
-  const layers = Math.max(1, Math.min(props.max_layers, Math.round(count.valueAsNumber)));
-  if (layers === props.value.length) return;
-  dirty = false;
-  props.value = [...props.pitch_presets[layers - 1]];
+function applyLayerCount(rawCount) {
+  if (count.disabled || !Number.isFinite(rawCount)) { update(); return; }
+  const maxLayers = Number(props.max_layers ?? 5);
+  const targetCount = Math.max(1, Math.min(maxLayers, Math.round(rawCount)));
+  const current = getLayers().map(item => ({...item}));
+  if (targetCount === current.length) { update(); return; }
+  let next;
+  if (targetCount < current.length) {
+    next = current.slice(0, targetCount);
+  } else {
+    next = [...current];
+    const presetPitches = props.pitch_presets?.[targetCount - 1] || [15, 0, 30, -15, 45];
+    const fallbackPool = [15, 0, 30, -15, 45, 10, -10, 20, -5];
+    const template = current[current.length - 1] || {views: 6, start_yaw: 0, yaw_span: 360};
+    while (next.length < targetCount) {
+      const used = new Set(next.map(item => item.pitch));
+      const candidate = [...presetPitches, ...fallbackPool].find(p => !used.has(p)) ?? 0;
+      next.push({
+        pitch: candidate,
+        views: template.views,
+        start_yaw: template.start_yaw,
+        yaw_span: template.yaw_span,
+      });
+    }
+  }
+  props.value = next;
   update();
-  // Both controls must be current before Gradio snapshots the layout.
-  element.closest('#settings-grid')?.querySelector('#camera-views .inline-slider')?.dispatchEvent(
-    new CustomEvent('view-counts', {detail: props.view_counts[layers], bubbles: true})
-  );
   trigger('input');
 }
 
-function commit() {
-  if (!dirty || props.interactive === false) return;
-  dirty = false;
-  if (!fields.querySelector('input:invalid')) props.value = [...props.value].sort((a, b) => b - a);
-  update();
-  trigger('input');
-}
+count.addEventListener('input', () => applyLayerCount(count.valueAsNumber));
+countInput.addEventListener('focus', () => {
+  if (countInput.disabled) return;
+  countInput.value = String(getLayers().length);
+  countInput.select();
+});
+countInput.addEventListener('keydown', event => {
+  if (event.key === 'Enter') { event.preventDefault(); countInput.blur(); }
+  if (event.key === 'Escape') { countInput.value = ''; countInput.blur(); }
+});
+countInput.addEventListener('blur', () => {
+  const parsed = Number(toAsciiDigits(countInput.value).trim());
+  applyLayerCount(parsed);
+});
 
-count.addEventListener('input', changeCount);
-fields.addEventListener('input', event => {
-  const input = event.target;
-  if (input.dataset.pitch === undefined || props.interactive === false) return;
-  const pitches = [...props.value];
-  pitches[Number(input.dataset.pitch)] = Number.isFinite(input.valueAsNumber) ? input.valueAsNumber : null;
-  dirty = true;
-  props.value = pitches;
-  update();
-});
-fields.addEventListener('focusout', event => {
-  if (!fields.contains(event.relatedTarget)) commit();
-});
-fields.addEventListener('keydown', event => {
-  if (event.key === 'Enter') { event.preventDefault(); event.target.blur(); }
-});
-element.addEventListener('view-count', event => {
-  props.views = Number(event.detail);
-  update();
-});
-watch(['value', 'min_pitch', 'max_pitch', 'max_layers', 'views', 'interactive'], update);
+watch(['value', 'min_pitch', 'max_pitch', 'max_layers', 'interactive'], update);
 update();

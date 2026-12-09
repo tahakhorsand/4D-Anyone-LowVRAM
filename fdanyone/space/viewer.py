@@ -1,5 +1,3 @@
-"""A synchronized body, source overlay and complete target-video scene."""
-
 from __future__ import annotations
 
 import hashlib
@@ -24,8 +22,7 @@ from fdanyone.result_videos import read_target_videos
 from fdanyone.space import scene
 
 _EXPORT_LOCK = threading.Lock()
-RECORDING_VERSION = 17
-
+RECORDING_VERSION = 18
 
 @dataclass(frozen=True)
 class Result:
@@ -36,13 +33,11 @@ class Result:
     fps: Fraction
     frames: int
 
-
 def _contained_file(root: Path, relative: str) -> Path:
     path = root / relative
     if not path.is_file() or not path.resolve().is_relative_to(root):
         raise FourDAnyoneError(f"Missing or external result file: {relative}")
     return path
-
 
 def read_result(directory: str | Path) -> Result:
     root = Path(directory).expanduser().resolve()
@@ -79,9 +74,7 @@ def read_result(directory: str | Path) -> Result:
         raise FourDAnyoneError(f"Cannot open this 4DAnyone output: {exc}") from exc
     return Result(root, metadata, tuple(cameras), videos, fps, frames)
 
-
 def _target_video(result: Result, camera_id: int, destination: Path, check_cancelled: Callable) -> tuple[int, int]:
-    """Keep the generated H.264 bytes, including their native resolution and quality."""
 
     camera = result.cameras[camera_id]
     size = camera["image_width"], camera["image_height"]
@@ -109,7 +102,6 @@ def _target_video(result: Result, camera_id: int, destination: Path, check_cance
         temporary.unlink(missing_ok=True)
     return size
 
-
 def _prepare_targets(result: Result, media: Path, check_cancelled: Callable) -> dict:
     stopped = threading.Event()
 
@@ -131,10 +123,8 @@ def _prepare_targets(result: Result, media: Path, check_cancelled: Callable) -> 
             for future in futures:
                 future.cancel()
 
-
 def scene_info(recording: Path) -> dict:
     return json.loads(recording.with_suffix(".json").read_text())
-
 
 def _identity(path: Path | None):
     if path is None or not path.is_file():
@@ -142,10 +132,8 @@ def _identity(path: Path | None):
     stat = path.stat()
     return str(path.resolve()), stat.st_size, stat.st_mtime_ns
 
-
 def _cache_key(identity) -> str:
     return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()[:24]
-
 
 def _body_identity(motion_dir, model_dir, gvhmr_root):
     from fdanyone.assets import MHR70_REGRESSOR, SMPLX_MODEL
@@ -158,18 +146,15 @@ def _body_identity(motion_dir, model_dir, gvhmr_root):
         str(gvhmr_root.resolve()) if gvhmr_root else None,
     ]
 
-
 def _cached_recording(destination: Path, *, require_body: bool) -> bool:
     try:
-        # Failed body preparation must remain retryable, including after a
-        # transient failure that did not change any of the input files.
+
         if not destination.is_file():
             return False
         info = scene_info(destination)
         return not require_body or info["body_frames"] > 0
     except (OSError, ValueError, KeyError):
         return False
-
 
 def _result_context(result: Result) -> dict:
     framing = result.metadata.get("preprocessing", {}).get("framing", {})
@@ -188,7 +173,6 @@ def _result_context(result: Result) -> dict:
         "image_height": first["image_height"],
     }
 
-
 def layout_cameras(context: dict, layout: dict) -> list[dict]:
     cameras = camera_grid(
         center=np.asarray(context["center"]),
@@ -198,7 +182,11 @@ def layout_cameras(context: dict, layout: dict) -> list[dict]:
         image_width=context["image_width"],
         radius=context["radius"],
         target_height=context["target_height"],
-        **layout,
+        views_per_layer=layout["views_per_layer"],
+        layer_pitches=tuple(layout["layer_pitches"]),
+        start_yaw=layout["start_yaw"],
+        yaw_span=layout["yaw_span"],
+        layers=layout.get("layer_configs"),
     )
     return [
         {
@@ -212,7 +200,6 @@ def layout_cameras(context: dict, layout: dict) -> list[dict]:
         }
         for c in cameras
     ]
-
 
 def _save_recording(destination: Path, info: dict, log_scene) -> Path:
     import rerun as rr
@@ -233,7 +220,6 @@ def _save_recording(destination: Path, info: dict, log_scene) -> Path:
         temporary.unlink(missing_ok=True)
     return destination
 
-
 def _prepare_body(motion_dir, model_dir, gvhmr_root, cache_dir, check_cancelled):
     from fdanyone.space.body import load_body
 
@@ -245,7 +231,6 @@ def _prepare_body(motion_dir, model_dir, gvhmr_root, cache_dir, check_cancelled)
         return load_body(motion_dir, model_dir, gvhmr_root, cache_dir, check_cancelled), []
     except (FourDAnyoneError, OSError, ValueError) as exc:
         return None, [str(exc)]
-
 
 def export_recording(
     result: Result,
@@ -330,7 +315,6 @@ def export_recording(
 
         return _save_recording(destination, info, log_scene)
 
-
 def export_input(
     source: Path | None,
     cache_dir: Path,
@@ -412,9 +396,7 @@ def export_input(
 
         return _save_recording(destination, info, log_scene)
 
-
 def export_layout_update(info: dict, cache_dir: Path, layout: dict) -> tuple[Path, dict]:
-    """Append a small camera update to the active store without reloading its videos."""
 
     import rerun as rr
 

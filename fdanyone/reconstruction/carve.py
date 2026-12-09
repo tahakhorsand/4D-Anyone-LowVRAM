@@ -1,5 +1,3 @@
-"""Chunked all-view visual-hull intersection."""
-
 from pathlib import Path
 
 import cv2
@@ -7,7 +5,6 @@ import numpy as np
 import torch
 
 from .data import camera_tensors, staging_directory, write_json
-
 
 @torch.no_grad()
 def carve_points(masks, projections, bounds, voxel_size, chunk_size):
@@ -31,7 +28,6 @@ def carve_points(masks, projections, bounds, voxel_size, chunk_size):
         )
         points.append(xyz[inside.all(0)].float().cpu())
     return torch.cat(points).numpy()
-
 
 def carve(training_data, output, device="cuda", *, bounds, carve_chunk, voxel_size):
     output = Path(output).resolve()

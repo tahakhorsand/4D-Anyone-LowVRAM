@@ -2,7 +2,6 @@ import {WebViewer} from './rerun/index.js';
 import {fetchBytes} from './media_cache.js';
 import {createFrameScheduler} from './frame_scheduler.js';
 
-// One recording owns the Rerun viewer, channel and rendering schedule.
 export async function openScene(host, wasm, data, signal) {
     const viewer = new WebViewer();
     const frames = createFrameScheduler(data.fps);
@@ -27,7 +26,7 @@ export async function openScene(host, wasm, data, signal) {
     applyPlayback();
     function dispose() {
         listeners.abort();
-        // Destroy wasm while its queued callbacks still exist, then drop the scheduler.
+
         try { viewer.stop(); } finally { frames.dispose(); }
     }
     try {
@@ -57,8 +56,7 @@ export async function openScene(host, wasm, data, signal) {
         if (!recording) throw new Error('The Scene Recording Did Not Open');
         applyPlayback();
         frames.onFrame(() => {
-            // Rerun applies commands during rendering. Reconcile the latest
-            // intent afterward so queued pauses and seeks cannot overwrite it.
+
             const seconds = viewer.get_current_time(recording, 'time') / 1e9;
             if (seekTime !== null) {
                 if (Math.abs(seconds - seekTime) < 0.001) seekTime = null;
@@ -76,7 +74,7 @@ export async function openScene(host, wasm, data, signal) {
             },
             get playing() { return playing; },
             set playing(value) {
-                // Playback intent survives hidden tabs and queued Rerun commands.
+
                 playing = value;
                 applyPlayback();
             },

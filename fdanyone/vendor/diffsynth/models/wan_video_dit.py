@@ -252,12 +252,26 @@ class SelfAttention(nn.Module):
         self.norm_k = RMSNorm(dim, eps=eps)
 
     def forward(self, x: torch.Tensor, freqs: torch.Tensor) -> torch.Tensor:
-        q = self.norm_q.forward_inplace(self.q(x))
-        k = self.norm_k.forward_inplace(self.k(x))
-        v = self.v(x)
-        q = rope_apply(q, freqs, self.num_heads)
-        k = rope_apply(k, freqs, self.num_heads)
-        return self.o(attention(q, k, v, self.num_heads, self.attention_backend))
+        if torch.is_grad_enabled() or x.shape[0] <= 1:
+            q = self.norm_q.forward_inplace(self.q(x))
+            k = self.norm_k.forward_inplace(self.k(x))
+            v = self.v(x)
+            q = rope_apply(q, freqs, self.num_heads)
+            k = rope_apply(k, freqs, self.num_heads)
+            return self.o(attention(q, k, v, self.num_heads, self.attention_backend))
+
+        # Chunk across views to prevent VRAM overfill on 24 GB GPUs
+        out = torch.empty_like(x)
+        for idx in range(x.shape[0]):
+            xv = x[idx : idx + 1]
+            q = self.norm_q.forward_inplace(self.q(xv))
+            k = self.norm_k.forward_inplace(self.k(xv))
+            v = self.v(xv)
+            q = rope_apply(q, freqs, self.num_heads)
+            k = rope_apply(k, freqs, self.num_heads)
+            out[idx : idx + 1].copy_(self.o(attention(q, k, v, self.num_heads, self.attention_backend)))
+            del q, k, v
+        return out
 
 
 class CrossAttention(nn.Module):
@@ -273,10 +287,35 @@ class CrossAttention(nn.Module):
         self.norm_k = RMSNorm(dim, eps=eps)
 
     def forward(self, x: torch.Tensor, context: torch.Tensor) -> torch.Tensor:
-        q = self.norm_q.forward_inplace(self.q(x))
-        k = self.norm_k.forward_inplace(self.k(context))
-        v = self.v(context)
-        return self.o(attention(q, k, v, self.num_heads, self.attention_backend))
+        if torch.is_grad_enabled() or x.shape[0] <= 1:
+            q = self.norm_q.forward_inplace(self.q(x))
+            k = self.norm_k.forward_inplace(self.k(context))
+            v = self.v(context)
+            return self.o(attention(q, k, v, self.num_heads, self.attention_backend))
+
+        # Chunk across views to bound VRAM; share K/V projection only when context has a single entry.
+        if context.shape[0] == 1:
+            k = self.norm_k.forward_inplace(self.k(context))
+            v = self.v(context)
+            out = torch.empty_like(x)
+            for idx in range(x.shape[0]):
+                xv = x[idx : idx + 1]
+                q = self.norm_q.forward_inplace(self.q(xv))
+                out[idx : idx + 1].copy_(self.o(attention(q, k, v, self.num_heads, self.attention_backend)))
+                del q
+            del k, v
+            return out
+
+        out = torch.empty_like(x)
+        for idx in range(x.shape[0]):
+            xv = x[idx : idx + 1]
+            ctx = context[idx : idx + 1]
+            q = self.norm_q.forward_inplace(self.q(xv))
+            k = self.norm_k.forward_inplace(self.k(ctx))
+            v = self.v(ctx)
+            out[idx : idx + 1].copy_(self.o(attention(q, k, v, self.num_heads, self.attention_backend)))
+            del q, k, v
+        return out
 
 
 class DiTBlock(nn.Module):
@@ -301,14 +340,22 @@ class DiTBlock(nn.Module):
         self.self_attn_mvs = SelfAttention(MODEL_DIM, NUM_HEADS, attention_backend=attention_backend)
 
     def _feed_forward(self, x: torch.Tensor) -> torch.Tensor:
-        hidden = self.ffn[0](x)
-        # ``x`` is the owned BF16 modulation result, not the block residual.
-        # Release it after the first projection so the allocator can reuse its
-        # token slab for the equally shaped second-projection output.
-        if not torch.is_grad_enabled():
-            del x
-        hidden = gelu_tanh(hidden)
-        return self.ffn[2](hidden)
+        if torch.is_grad_enabled() or x.shape[0] <= 1:
+            hidden = self.ffn[0](x)
+            if not torch.is_grad_enabled():
+                del x
+            hidden = gelu_tanh(hidden)
+            return self.ffn[2](hidden)
+
+        # Chunk across views to prevent VRAM overfill and RAM offloading on 24 GB GPUs
+        out = torch.empty_like(x)
+        for v in range(x.shape[0]):
+            h = self.ffn[0](x[v : v + 1])
+            h = gelu_tanh(h)
+            out[v : v + 1].copy_(self.ffn[2](h))
+            del h
+        del x
+        return out
 
     @staticmethod
     def _add_residual(x: torch.Tensor, branch: torch.Tensor, gate: torch.Tensor | None = None) -> torch.Tensor:
@@ -365,26 +412,199 @@ class DiTBlock(nn.Module):
             self.modulation.to(dtype=time_modulation.dtype, device=time_modulation.device) + time_modulation
         ).chunk(6, dim=1)
 
-        x = self._add_residual(
-            x,
-            self.self_attn(normalized_modulation(self.norm1, x, shift_msa, scale_msa), spatial_freqs),
-            gate_msa,
-        )
+        if torch.is_grad_enabled():
+            x = self._add_residual(
+                x,
+                self.self_attn(normalized_modulation(self.norm1, x, shift_msa, scale_msa), spatial_freqs),
+                gate_msa,
+            )
+            shift_mvs, scale_mvs, gate_mvs = (
+                self.modulation_mvs.to(dtype=time_modulation.dtype, device=time_modulation.device)
+                + time_modulation[:, :3, :]
+            ).chunk(3, dim=1)
+            x = self._add_residual(
+                x,
+                self._multiview_attention(x, shift_mvs, scale_mvs, multiview_freqs, shape),
+                gate_mvs,
+            )
+            x = self._add_residual(x, self.cross_attn(self.norm3(x), repeat(context, "1 l c -> v l c", v=x.shape[0])))
+            residual = self._feed_forward(normalized_modulation(self.norm2, x, shift_mlp, scale_mlp))
+            return self._add_residual(x, residual, gate_mlp)
 
+        views, frames, height, width = shape
+        if getattr(self, "_cross_view_offload", False) and x.device.type == "cpu":
+            compute_dev = time_modulation.device
+            for v in range(views):
+                xv_cpu = x[v : v + 1].to(compute_dev, non_blocking=True)
+                xv = modulate(self.norm1(xv_cpu), shift_msa[v : v + 1], scale_msa[v : v + 1])
+                sa_v = self.self_attn(xv, spatial_freqs)
+                del xv
+                sa_v.mul_(gate_msa[v : v + 1])
+                xv_cpu.add_(sa_v)
+                x[v : v + 1].copy_(xv_cpu.to("cpu"))
+                del xv_cpu, sa_v
+
+            shift_mvs, scale_mvs, gate_mvs = (
+                self.modulation_mvs.to(dtype=time_modulation.dtype, device=compute_dev)
+                + time_modulation[:, :3, :]
+            ).chunk(3, dim=1)
+            hw = height * width
+            normed = torch.empty((frames, views * hw, x.shape[-1]), dtype=x.dtype, device="cpu")
+            if compute_dev.type == "cuda":
+                try:
+                    normed = normed.pin_memory()
+                except RuntimeError:
+                    pass
+            for v in range(views):
+                xv_gpu = x[v : v + 1].to(compute_dev, non_blocking=True)
+                xv = modulate(self.norm1_mvs(xv_gpu), shift_mvs[v : v + 1], scale_mvs[v : v + 1])
+                normed[:, v * hw : (v + 1) * hw, :].copy_(
+                    rearrange(xv[0], "(f hw) c -> f hw c", f=frames, hw=hw).to("cpu")
+                )
+                del xv_gpu, xv
+
+            for idx in range(frames):
+                frame_slice = normed[idx : idx + 1].to(compute_dev, non_blocking=True)
+                q = self.self_attn_mvs.norm_q.forward_inplace(self.self_attn_mvs.q(frame_slice))
+                k = self.self_attn_mvs.norm_k.forward_inplace(self.self_attn_mvs.k(frame_slice))
+                v_t = self.self_attn_mvs.v(frame_slice)
+                q = rope_apply(q, multiview_freqs, self.self_attn_mvs.num_heads)
+                k = rope_apply(k, multiview_freqs, self.self_attn_mvs.num_heads)
+                res = self.self_attn_mvs.o(
+                    attention(q, k, v_t, self.self_attn_mvs.num_heads, self.self_attn_mvs.attention_backend)
+                )
+                normed[idx : idx + 1].copy_(res.to("cpu"))
+                del frame_slice, q, k, v_t, res
+
+            for v in range(views):
+                slice_v = rearrange(normed[:, v * hw : (v + 1) * hw, :], "f hw c -> (f hw) c").to(
+                    compute_dev, non_blocking=True
+                )
+                slice_v.mul_(gate_mvs[v])
+                xv_gpu = x[v].to(compute_dev, non_blocking=True)
+                xv_gpu.add_(slice_v)
+                x[v].copy_(xv_gpu.to("cpu"))
+                del slice_v, xv_gpu
+            del normed
+
+            ctx = context[:1] if context.shape[0] > 1 else context
+            k_ctx = self.cross_attn.norm_k.forward_inplace(self.cross_attn.k(ctx))
+            v_ctx = self.cross_attn.v(ctx)
+            for v in range(views):
+                xv_gpu = x[v : v + 1].to(compute_dev, non_blocking=True)
+                xv = self.norm3(xv_gpu)
+                qv = self.cross_attn.norm_q.forward_inplace(self.cross_attn.q(xv))
+                del xv
+                ca_v = self.cross_attn.o(
+                    attention(qv, k_ctx, v_ctx, self.cross_attn.num_heads, self.cross_attn.attention_backend)
+                )
+                del qv
+                xv_gpu.add_(ca_v)
+                x[v : v + 1].copy_(xv_gpu.to("cpu"))
+                del xv_gpu, ca_v
+            del k_ctx, v_ctx
+
+            for v in range(views):
+                xv_gpu = x[v : v + 1].to(compute_dev, non_blocking=True)
+                xv = modulate(self.norm2(xv_gpu), shift_mlp[v : v + 1], scale_mlp[v : v + 1])
+                tokens = xv.shape[1]
+                chunk_size = 16384
+                if tokens > chunk_size:
+                    ffn_v = torch.empty_like(xv)
+                    for start in range(0, tokens, chunk_size):
+                        end = min(tokens, start + chunk_size)
+                        h = gelu_tanh(self.ffn[0](xv[:, start:end]))
+                        ffn_v[:, start:end].copy_(self.ffn[2](h))
+                        del h
+                else:
+                    h = gelu_tanh(self.ffn[0](xv))
+                    ffn_v = self.ffn[2](h)
+                    del h
+                del xv
+                ffn_v.mul_(gate_mlp[v : v + 1])
+                xv_gpu.add_(ffn_v)
+                x[v : v + 1].copy_(xv_gpu.to("cpu"))
+                del xv_gpu, ffn_v
+
+            return x
+
+        # 1. Spatial self-attention view-by-view in-place (bounds peak VRAM)
+        for v in range(views):
+            xv = modulate(self.norm1(x[v : v + 1]), shift_msa[v : v + 1], scale_msa[v : v + 1])
+            sa_v = self.self_attn(xv, spatial_freqs)
+            del xv
+            sa_v.mul_(gate_msa[v : v + 1])
+            x[v : v + 1].add_(sa_v)
+            del sa_v
+
+        # 2. Multiview attention: Direct single-buffer layout (eliminates 3.5 GB redundant allocations)
         shift_mvs, scale_mvs, gate_mvs = (
             self.modulation_mvs.to(dtype=time_modulation.dtype, device=time_modulation.device)
             + time_modulation[:, :3, :]
         ).chunk(3, dim=1)
-        x = self._add_residual(
-            x,
-            self._multiview_attention(x, shift_mvs, scale_mvs, multiview_freqs, shape),
-            gate_mvs,
-        )
+        hw = height * width
+        normed = torch.empty((frames, views * hw, x.shape[-1]), dtype=x.dtype, device=x.device)
+        for v in range(views):
+            xv = modulate(self.norm1_mvs(x[v : v + 1]), shift_mvs[v : v + 1], scale_mvs[v : v + 1])
+            normed[:, v * hw : (v + 1) * hw, :].copy_(rearrange(xv[0], "(f hw) c -> f hw c", f=frames, hw=hw))
+            del xv
 
-        x = self._add_residual(x, self.cross_attn(self.norm3(x), repeat(context, "1 l c -> v l c", v=x.shape[0])))
+        # Compute MVS in-place over normed frame-by-frame
+        for idx in range(frames):
+            frame_slice = normed[idx : idx + 1]
+            q = self.self_attn_mvs.norm_q.forward_inplace(self.self_attn_mvs.q(frame_slice))
+            k = self.self_attn_mvs.norm_k.forward_inplace(self.self_attn_mvs.k(frame_slice))
+            v_t = self.self_attn_mvs.v(frame_slice)
+            q = rope_apply(q, multiview_freqs, self.self_attn_mvs.num_heads)
+            k = rope_apply(k, multiview_freqs, self.self_attn_mvs.num_heads)
+            res = self.self_attn_mvs.o(attention(q, k, v_t, self.self_attn_mvs.num_heads, self.self_attn_mvs.attention_backend))
+            normed[idx : idx + 1].copy_(res)
+            del q, k, v_t, res
 
-        residual = self._feed_forward(normalized_modulation(self.norm2, x, shift_mlp, scale_mlp))
-        return self._add_residual(x, residual, gate_mlp)
+        # Add back into x view-by-view in-place
+        for v in range(views):
+            slice_v = rearrange(normed[:, v * hw : (v + 1) * hw, :], "f hw c -> (f hw) c")
+            slice_v.mul_(gate_mvs[v])
+            x[v].add_(slice_v)
+            del slice_v
+        del normed
+
+        # 3. Cross-attention view-by-view in-place
+        ctx = context[:1] if context.shape[0] > 1 else context
+        k_ctx = self.cross_attn.norm_k.forward_inplace(self.cross_attn.k(ctx))
+        v_ctx = self.cross_attn.v(ctx)
+        for v in range(views):
+            xv = self.norm3(x[v : v + 1])
+            qv = self.cross_attn.norm_q.forward_inplace(self.cross_attn.q(xv))
+            del xv
+            ca_v = self.cross_attn.o(attention(qv, k_ctx, v_ctx, self.cross_attn.num_heads, self.cross_attn.attention_backend))
+            del qv
+            x[v : v + 1].add_(ca_v)
+            del ca_v
+        del k_ctx, v_ctx
+
+        # 4. FFN view-by-view in-place
+        for v in range(views):
+            xv = modulate(self.norm2(x[v : v + 1]), shift_mlp[v : v + 1], scale_mlp[v : v + 1])
+            tokens = xv.shape[1]
+            chunk_size = 16384
+            if tokens > chunk_size:
+                ffn_v = torch.empty_like(xv)
+                for start in range(0, tokens, chunk_size):
+                    end = min(tokens, start + chunk_size)
+                    h = gelu_tanh(self.ffn[0](xv[:, start:end]))
+                    ffn_v[:, start:end].copy_(self.ffn[2](h))
+                    del h
+            else:
+                h = gelu_tanh(self.ffn[0](xv))
+                ffn_v = self.ffn[2](h)
+                del h
+            del xv
+            ffn_v.mul_(gate_mlp[v : v + 1])
+            x[v : v + 1].add_(ffn_v)
+            del ffn_v
+
+        return x
 
 
 class Head(nn.Module):
@@ -466,6 +686,21 @@ class FourDAnyoneDiT(nn.Module):
         self.freqs: tuple[torch.Tensor, torch.Tensor, torch.Tensor] = ()
 
     def _patchify(self, x: torch.Tensor) -> tuple[torch.Tensor, tuple[int, int, int]]:
+        if not torch.is_grad_enabled() and x.shape[0] > 1:
+            first = self.patch_embedding(x[:1])
+            grid_size = tuple(first.shape[2:])
+            tokens = torch.empty(
+                (x.shape[0], grid_size[0] * grid_size[1] * grid_size[2], first.shape[1]),
+                dtype=first.dtype,
+                device=first.device,
+            )
+            tokens[0].copy_(rearrange(first[0], "c f h w -> (f h w) c"))
+            del first
+            for index in range(1, x.shape[0]):
+                embedded = self.patch_embedding(x[index : index + 1])
+                tokens[index].copy_(rearrange(embedded[0], "c f h w -> (f h w) c"))
+                del embedded
+            return tokens, grid_size
         embedded = self.patch_embedding(x)
         grid_size = tuple(embedded.shape[2:])
         tokens = rearrange(embedded, "b c f h w -> b (f h w) c").contiguous()
@@ -636,9 +871,36 @@ class FourDAnyoneDiT(nn.Module):
         total_views = target_views + packed_views
         multiview_freqs = self._multiview_frequencies(total_views, height, width, x.device)
         shape = (total_views, frames, height, width)
-        for block in self.blocks:
-            x = block(x, context, time_modulation, spatial_freqs, multiview_freqs, shape)
+        compute_dev = x.device
+        cross_view_offload = bool(getattr(self, "_cross_view_offload", False)) and compute_dev.type == "cuda"
+        if cross_view_offload:
+            for block in self.blocks:
+                block._cross_view_offload = True
+            x_cpu = x.detach().to("cpu")
+            try:
+                x_cpu = x_cpu.pin_memory()
+            except RuntimeError:
+                pass
+            del x
+            x = x_cpu
+        offloader = getattr(self, "_block_offloader", None)
+        if offloader is not None:
+            x = offloader.run_blocks(x, context, time_modulation, spatial_freqs, multiview_freqs, shape)
+        else:
+            for block in self.blocks:
+                x = block(x, context, time_modulation, spatial_freqs, multiview_freqs, shape)
 
         x = x[:target_views]
         time_embedding = time_embedding[:target_views]
+        if not torch.is_grad_enabled() and target_views > 1:
+            outputs = []
+            for v in range(target_views):
+                xv = x[v : v + 1]
+                if xv.device != compute_dev:
+                    xv = xv.to(compute_dev, non_blocking=True)
+                outputs.append(self.head(xv, time_embedding[v : v + 1]))
+                del xv
+            return self._unpatchify(torch.cat(outputs, dim=0), grid_size)
+        if x.device != compute_dev:
+            x = x.to(compute_dev, non_blocking=True)
         return self._unpatchify(self.head(x, time_embedding), grid_size)

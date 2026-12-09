@@ -1,5 +1,3 @@
-"""Top-level inference orchestration."""
-
 from __future__ import annotations
 
 import logging
@@ -20,6 +18,7 @@ from fdanyone.assets import (
     resolve_base_assets,
     resolve_checkpoint,
     resolve_foreground_model,
+    resolve_prequantized_checkpoint,
     resolve_regressor,
     resolve_turbo_lora,
 )
@@ -47,21 +46,14 @@ PROGRESS = logging.getLogger("fdanyone.progress")
 PROGRESS.addHandler(logging.NullHandler())
 PROGRESS.propagate = False
 
-
 def _resolve_output_dir(output_dir: str | None, video_path: str) -> Path:
-    """Resolve the output directory without following its final path component."""
 
-    target = Path("data/4danyone") / Path(video_path).stem if output_dir is None else Path(output_dir)
+    from datetime import datetime
+
+    target = Path("outputs") / f"{Path(video_path).stem}_{datetime.now():%Y%m%d_%H%M%S}" if output_dir is None else Path(output_dir)
     return resolve_output_path(target)
 
-
 def _discard_scratch(path: Path) -> None:
-    """Best-effort cleanup that can never invalidate a published result.
-
-    Some network filesystems keep an open, hidden tombstone after a file is
-    unlinked.  Such a tombstone may remain ``EBUSY`` until this process exits,
-    so cleanup must not be part of the atomic publication transaction.
-    """
 
     try:
         remove_tree(path)
@@ -73,9 +65,7 @@ def _discard_scratch(path: Path) -> None:
             exc,
         )
 
-
 def _worker_environment() -> dict[str, str]:
-    """Give the short-lived GVHMR workers this checkout and stable CUDA flags."""
 
     environment = os.environ.copy()
     environment.update(
@@ -86,15 +76,15 @@ def _worker_environment() -> dict[str, str]:
             "CUDNN_LOGDEST_DBG": "stderr",
             "CUDA_DEVICE_MAX_CONNECTIONS": "1",
             "NVIDIA_TF32_OVERRIDE": "0",
+            "PYTHONUNBUFFERED": "1",
+            "PYTHONIOENCODING": "utf-8",
         }
     )
     environment.pop("PYTHONHOME", None)
-    # The 4 GiB split policy is specific to the long-lived DiT process. These
-    # short-lived preprocessing workers use unrelated allocation shapes.
+
     environment.pop(CUDA_ALLOCATOR_CONF, None)
     environment["PYTHONPATH"] = str(Path(__file__).resolve().parent.parent)
     return environment
-
 
 def _run_motion(
     *,
@@ -128,7 +118,6 @@ def _run_motion(
     finally:
         request_path.unlink(missing_ok=True)
     return MotionResult.load(result_dir)
-
 
 def _build_conditioning(
     *,
@@ -180,7 +169,6 @@ def _build_conditioning(
         raise FourDAnyoneError("Conditioning view plan does not match the requested view plan.")
     return conditioning
 
-
 def run_pipeline(
     *,
     video_path: str,
@@ -202,10 +190,16 @@ def run_pipeline(
     enable_tcr: bool,
     enable_turbo: bool,
     reference_video_paths: list[str] | None = None,
+    layer_configs: list[dict] | None = None,
+    quantization: str = "none",
+    tiled_vae: bool = INFERENCE.tiled_vae,
+    cpu_offload: bool = False,
+    cross_view_offload: bool = False,
 ) -> dict:
-    """Execute inference for one clip, retaining reusable motion."""
-
     request_options = locals().copy()
+    from fdanyone.model.quantize import validate_quantization
+
+    quantization = validate_quantization(quantization)
     references = normalize_reference_paths(reference_video_paths)
     pipeline_started = time.monotonic()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(message)s")
@@ -223,6 +217,7 @@ def run_pipeline(
         enable_rcp=enable_rcp,
         enable_tcr=enable_tcr,
         external_reference_count=len(references),
+        layers=layer_configs,
     )
     canonical_fps = validate_clip_options(
         start_time=start_time,
@@ -232,7 +227,7 @@ def run_pipeline(
     destination = _resolve_output_dir(output_dir, video_path)
     clip_name = Path(video_path).stem
     output = OutputDirectory(destination)
-    # Check before downloads and decoding, then again when locking the output.
+
     output.validate_available()
     validate_required_video_codecs()
     devices = select_cuda_devices(gpu_ids)
@@ -240,8 +235,6 @@ def run_pipeline(
 
     from fdanyone.vendor.diffsynth.models.wan_video_dit import get_attention_backend
 
-    # Resolve once, before downloading assets or preparing conditioning. Every
-    # DiT, including spawned replicas, receives this concrete backend.
     attention_backend = get_attention_backend(attention_backend)
     LOGGER.info("Using attention backend: %s", attention_backend)
 
@@ -250,17 +243,21 @@ def run_pipeline(
     validate_input_files(video_path, references)
     if references:
         LOGGER.info("Using %d input videos; RCP %s", 1 + len(references), "on" if view_plan.enable_rcp else "off")
-    # Resolve the licensed body model before starting the much larger public
-    # model download. Interactive use continues automatically after setup;
-    # background jobs receive an actionable error instead of hanging.
+
     ensure_smplx(model_dir, gvhmr_root)
     ensure_models(model_dir, gvhmr_root)
-    turbo_lora = resolve_turbo_lora(model_dir) if enable_turbo else None
+    prequant = resolve_prequantized_checkpoint(model_dir, quantization) if checkpoint_path is None else None
+    if prequant is not None:
+        enable_turbo = True
+        denoising_profile = RANK64_DELTA4
+        turbo_lora = None
+    else:
+        turbo_lora = resolve_turbo_lora(model_dir) if enable_turbo else None
     gvhmr_root, gvhmr_revision = validate_gvhmr(gvhmr_root)
     worker_python = os.path.abspath(sys.executable)
 
     if checkpoint is None:
-        checkpoint = resolve_checkpoint(model_dir=model_dir)
+        checkpoint = prequant if prequant is not None else resolve_checkpoint(model_dir=model_dir)
     base_assets = resolve_base_assets(model_dir)
     regressor = resolve_regressor(mhr70_regressor_path, model_dir=model_dir)
     foreground_model = resolve_foreground_model(model_dir)
@@ -304,8 +301,6 @@ def run_pipeline(
             else:
                 output.save_motion(motion)
 
-            # Record the published identity only for the published checkpoint; an
-            # explicit override must not claim the frozen Hugging Face coordinates.
             if checkpoint_path is None:
                 model_identity = {"checkpoint": CHECKPOINT, "repo_id": HF_REPO_ID, "revision": HF_REVISION}
             else:
@@ -317,8 +312,6 @@ def run_pipeline(
                     "sha256": TURBO_LORA_SHA256,
                 }
 
-            # Heavy rendering and generation are imported only after the motion
-            # contract has been materialized, keeping CLI/help and CPU tests light.
             from fdanyone.model.inference import generate_views
             from fdanyone.output_writer import write_output
 
@@ -344,12 +337,29 @@ def run_pipeline(
                 clip.fps_den,
             ):
                 raise ConfigurationError("Skeleton conditioning does not match the canonical clip timeline.")
-            # Re-decode the worker-produced source before it becomes a model tensor.
+
             verify_lossless_video(clip, conditioning.source_video)
-            # Generation reads the verified working video. Only lightweight
-            # provenance is needed from the original full-resolution clip now.
+
             clip_info = clip.info
             del clip
+            import gc
+            import torch
+
+            gc.collect()
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+                if hasattr(torch.cuda, "ipc_collect"):
+                    torch.cuda.ipc_collect()
+            try:
+                cooldown_seconds = max(0.0, float(os.environ.get("FDANYONE_COOLDOWN_SECONDS", "0")))
+            except ValueError:
+                cooldown_seconds = 0.0
+            if cooldown_seconds > 0:
+                LOGGER.info("Cooling down GPU/CPU for %.1fs (FDANYONE_COOLDOWN_SECONDS)...", cooldown_seconds)
+                time.sleep(cooldown_seconds)
+                gc.collect()
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
             PROGRESS.info("Generating target-view videos", extra={"fraction": 0.45})
             generated = generate_views(
                 conditioning=conditioning,
@@ -361,6 +371,10 @@ def run_pipeline(
                 output_dir=scratch / "generation",
                 devices=devices,
                 seed=seed,
+                quantization=quantization,
+                tiled_vae=tiled_vae,
+                cpu_offload=cpu_offload,
+                cross_view_offload=cross_view_offload,
             )
             PROGRESS.info("Saving and validating generated videos", extra={"fraction": 0.92})
             summary = write_output(

@@ -1,5 +1,3 @@
-"""Prepare scenes independently of inference and discard obsolete preview requests."""
-
 from __future__ import annotations
 
 import threading
@@ -10,14 +8,12 @@ from pathlib import Path
 
 from fdanyone.space.viewer import export_input, export_recording, read_result
 
-
 def motion_available(output: Path) -> bool:
-    """The CLI atomically publishes these two files as one motion directory."""
+
     return all((output / "gvhmr" / name).is_file() for name in ("motion.json", "motion.safetensors"))
 
-
 def prepare_preview(config, task, layout, start_time, has_motion, *, check_cancelled):
-    """Build the current task's input, recovered body or completed result preview."""
+
     source = task.source if task else config.video_path
     options = (
         task.options if task else {"model_dir": config.model_dir, "gvhmr_root": config.gvhmr_root, "target_fps": "auto"}
@@ -42,7 +38,6 @@ def prepare_preview(config, task, layout, start_time, has_motion, *, check_cance
         check_cancelled=check_cancelled,
     )
 
-
 class PreviewLoader:
     def __init__(self):
         self.executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="space-preview")
@@ -53,7 +48,7 @@ class PreviewLoader:
     def submit(self, previous, function, *args, **kwargs):
         with self.lock:
             self.discard(previous)
-            # A closed/reloaded tab may never collect its last preview.
+
             while len(self.pending) >= 32:
                 self.discard(next(iter(self.pending)))
             token = uuid.uuid4().hex

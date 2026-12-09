@@ -1,10 +1,3 @@
-"""Classic GVHMR inference used by 4DAnyone.
-
-The official demo imports training, evaluation, visualization, and
-moving-camera modules eagerly. This file keeps the released static-camera path
-in one place without exposing Hydra or backend abstractions to 4DAnyone users.
-"""
-
 from __future__ import annotations
 
 import contextlib
@@ -35,9 +28,7 @@ GVHMR_ASSETS = (
     "inputs/checkpoints/body_models/smplx/SMPLX_NEUTRAL.npz",
 )
 
-
 def validate_gvhmr(root: str | Path) -> tuple[Path, str]:
-    """Locate the GVHMR checkout and files consumed by inference."""
 
     path = Path(root).expanduser().resolve()
     required = ("hmr4d/__init__.py", "tools/demo/demo.py", *GVHMR_ASSETS)
@@ -61,23 +52,18 @@ def validate_gvhmr(root: str | Path) -> tuple[Path, str]:
         raise AssetError(f"Cannot identify the GVHMR revision at {path}.")
     return path, revision
 
-
 def hydra_override(name: str, value: str | Path) -> str:
-    """Quote a path for the internal GVHMR Hydra config."""
 
     if not name.isidentifier():
         raise ValueError(f"Invalid Hydra field name: {name!r}.")
     return f"{name}={json.dumps(str(value), ensure_ascii=False)}"
-
 
 def _full_frame_bbox_xyxy(width: int, height: int) -> tuple[float, float, float, float]:
     if width <= 0 or height <= 0:
         raise ValueError(f"Video dimensions must be positive, got {width}x{height}.")
     return 0.0, 0.0, float(width), float(height)
 
-
 def _is_empty_tracker_error(error: BaseException) -> bool:
-    """Recognize only the pinned GVHMR tracker's empty-result failure."""
 
     if not isinstance(error, IndexError) or str(error) != "list index out of range":
         return False
@@ -87,10 +73,8 @@ def _is_empty_tracker_error(error: BaseException) -> bool:
         for frame in frames
     )
 
-
 @contextmanager
 def gvhmr_imports(root: Path) -> Iterator[None]:
-    """Temporarily import GVHMR as if its checkout were the working tree."""
 
     old_cwd = Path.cwd()
     root_text = str(root)
@@ -106,10 +90,8 @@ def gvhmr_imports(root: Path) -> Iterator[None]:
             with contextlib.suppress(ValueError):
                 sys.path.remove(root_text)
 
-
 @contextmanager
 def _legacy_checkpoint_loading():
-    """Restore pre-2.6 ``torch.load`` behavior for trusted GVHMR assets."""
 
     name = "TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD"
     previous = os.environ.get(name)
@@ -128,9 +110,7 @@ def _legacy_checkpoint_loading():
         else:
             os.environ[name] = previous
 
-
 def _install_optional_import_stubs() -> None:
-    """Avoid visualization and moving-camera dependencies we never call."""
 
     def unavailable(*_args, **_kwargs):
         raise RuntimeError("Wis3D visualization is not part of 4DAnyone inference.")
@@ -148,9 +128,7 @@ def _install_optional_import_stubs() -> None:
     module.SimpleVO = moving_camera_unavailable
     sys.modules[module.__name__] = module
 
-
 def _register_inference_store() -> None:
-    """Register only the Hydra groups referenced by GVHMR's demo config."""
 
     _install_optional_import_stubs()
     for module in (
@@ -160,8 +138,6 @@ def _register_inference_store() -> None:
     ):
         importlib.import_module(module)
 
-    # GVHMR installs a colored handler on the root logger. Remove only that
-    # duplicate because the public pipeline already owns a handler.
     logger_module = sys.modules.get("hmr4d.utils.pylogger")
     logger = getattr(logger_module, "Log", None)
     handler = getattr(logger_module, "ch", None)
@@ -172,9 +148,7 @@ def _register_inference_store() -> None:
     ):
         logger.removeHandler(handler)
 
-
 def _run_preprocess(cfg) -> None:
-    """Run tracker, ViTPose, and image-feature extraction."""
 
     import torch
     from hmr4d.utils.geo.hmr_cam import get_bbx_xys_from_xyxy
@@ -231,9 +205,7 @@ def _run_preprocess(cfg) -> None:
 
     Log.info("[Preprocess] End. Time elapsed: %.2fs", Log.time() - started)
 
-
 def _load_data(cfg):
-    """Build the static-camera tensors consumed by GVHMR."""
 
     import torch
     from hmr4d.utils.geo.hmr_cam import estimate_K
@@ -255,9 +227,7 @@ def _load_data(cfg):
         "f_imgseq": torch.load(paths.vit_features, weights_only=True),
     }
 
-
 def _verify_gvhmr_decode(clip: CanonicalClip, working_video: Path, reader_factory) -> None:
-    """Ensure GVHMR's own video reader sees the canonical RGB frames."""
 
     import numpy as np
 
@@ -272,7 +242,6 @@ def _verify_gvhmr_decode(clip: CanonicalClip, working_video: Path, reader_factor
         if close is not None:
             close()
 
-
 def run_gvhmr(
     *,
     clip: CanonicalClip,
@@ -281,7 +250,6 @@ def run_gvhmr(
     gvhmr_root: str | Path,
     device: str,
 ) -> MotionResult:
-    """Recover static-camera human motion from the canonical source clip."""
 
     root, revision = validate_gvhmr(gvhmr_root)
     working_video = Path(working_video).expanduser().resolve()

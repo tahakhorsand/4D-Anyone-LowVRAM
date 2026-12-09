@@ -1,5 +1,3 @@
-"""Training views, masks, camera calibration and frame timing."""
-
 import hashlib
 import json
 import os
@@ -13,7 +11,6 @@ import cv2
 import numpy as np
 import torch
 
-
 def write_json(path, value):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -21,10 +18,9 @@ def write_json(path, value):
     temporary.write_text(json.dumps(value, indent=2, allow_nan=False) + "\n")
     os.replace(temporary, path)
 
-
 @contextmanager
 def staging_directory(destination):
-    """Publish a complete stage; an exception leaves its destination untouched."""
+
     destination = Path(destination)
     if destination.exists():
         raise FileExistsError(f"Output exists: {destination}")
@@ -36,7 +32,6 @@ def staging_directory(destination):
     finally:
         if staging.exists():
             shutil.rmtree(staging)
-
 
 def read_cameras(path):
     payload = json.loads(Path(path).read_text())
@@ -70,7 +65,6 @@ def read_cameras(path):
         )
     return cameras
 
-
 def camera_tensors(camera, device, space_scale=1.0, image_scale=1.0):
     k = torch.tensor(camera["K"], dtype=torch.float32, device=device)
     view = torch.tensor(camera["w2c"], dtype=torch.float32, device=device)
@@ -80,9 +74,8 @@ def camera_tensors(camera, device, space_scale=1.0, image_scale=1.0):
     view[:3, 3] /= space_scale
     return k, view, height, width
 
-
 def premultiplied_pixels(image, mask, size, encoding="straight"):
-    """BGR + coverage to RGB/alpha bytes; filter premultiplied color, never straight RGB."""
+
     rgb = image[..., ::-1].astype(np.float32) / 255
     alpha = mask.astype(np.float32) / 255
     if encoding == "straight":
@@ -94,7 +87,6 @@ def premultiplied_pixels(image, mask, size, encoding="straight"):
         alpha = cv2.resize(mask, size, interpolation=cv2.INTER_AREA).astype(np.float32) / 255
     pixels = np.concatenate((rgb, alpha[..., None]), -1)
     return np.rint(pixels * 255).clip(0, 255).astype(np.uint8).transpose(2, 0, 1).copy()
-
 
 class TrainingData:
     metadata_file = "metadata.json"
@@ -133,6 +125,17 @@ class TrainingData:
                 image = cv2.imread(str(p), cv2.IMREAD_UNCHANGED)
                 if image is None or list(image.shape[:2]) != [camera["height"], camera["width"]]:
                     raise ValueError(f"Invalid raster: {p}")
+        self._pixel_cache = None
+        if os.environ.get("FDANYONE_CACHE_PIXELS", "1") != "0" and self.cameras:
+            sample_h = int(self.cameras[0]["height"] * image_scale)
+            sample_w = int(self.cameras[0]["width"] * image_scale)
+            total_bytes = len(self.frames) * len(self.cameras) * 4 * sample_h * sample_w
+            if 0 < total_bytes <= 2 * 1024**3:
+                self._pixel_cache = {}
+
+    @property
+    def cached_pixels(self):
+        return self._pixel_cache is not None
 
     def __len__(self):
         return len(self.frames) * len(self.cameras)
@@ -149,6 +152,8 @@ class TrainingData:
         return digest.hexdigest()
 
     def pixels(self, index):
+        if self._pixel_cache is not None and index in self._pixel_cache:
+            return self._pixel_cache[index]
         camera_idx, frame_idx = divmod(index, len(self.frames))
         camera, frame = self.cameras[camera_idx], self.frames[frame_idx]
         image = cv2.imread(str(self.root / "images" / camera["name"] / (frame + self.image_suffix)))
@@ -157,7 +162,10 @@ class TrainingData:
             raise ValueError(f"Invalid image/mask at {camera['name']}/{frame}")
         scale = self.image_scale
         size = (int(camera["width"] * scale), int(camera["height"] * scale))
-        return self.process_pixels(image, mask, size)
+        result = self.process_pixels(image, mask, size)
+        if self._pixel_cache is not None:
+            self._pixel_cache[index] = result
+        return result
 
     def process_pixels(self, image, mask, size):
         return premultiplied_pixels(image, mask, size)

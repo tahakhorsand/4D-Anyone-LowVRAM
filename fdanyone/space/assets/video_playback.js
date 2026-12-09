@@ -1,9 +1,8 @@
-// Native videos run continuously; the scene clock only corrects their phase.
 export function createVideoPlayback(video, fps, period) {
     let aligned = false, pausedTarget = null;
     function pause() { if (!video.paused) video.pause(); }
     function setPlaying(playing) {
-        // A suspended decoder may need play() before it can finish a seek.
+
         if (playing && video.paused) video.play().catch(() => {});
         else if (!playing) pause();
     }
@@ -28,7 +27,7 @@ export function createVideoPlayback(video, fps, period) {
                 video.currentTime = wanted;
                 return !video.seeking;
             }
-            // Wrap phase at the clip boundary so each native loop needs no seek.
+
             const phase = period > 0 ? difference - Math.round(difference / period) * period : difference;
             setRate(playing ? 1 + Math.max(-0.25, Math.min(0.25, phase * 0.8)) : 1);
             return true;

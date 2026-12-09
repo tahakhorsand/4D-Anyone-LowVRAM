@@ -1,13 +1,9 @@
-"""Stage-local wall-time and CUDA-memory measurements for generation."""
-
 from __future__ import annotations
 
 import time
 from contextlib import contextmanager
 
-
 class GenerationMetrics:
-    """Measure independent stages while preserving an end-to-end CUDA peak."""
 
     def __init__(self, device_index: int) -> None:
         self.device_index = device_index
@@ -17,7 +13,6 @@ class GenerationMetrics:
 
     @contextmanager
     def stage(self, name: str):
-        """Measure one non-overlapping stage."""
 
         import torch
 
@@ -43,7 +38,6 @@ class GenerationMetrics:
             self._active_stage = None
 
     def merge_cuda_peak(self, name: str, *, allocated_bytes: int, reserved_bytes: int) -> None:
-        """Merge a child-process/device measurement into a named stage."""
 
         if allocated_bytes < 0 or reserved_bytes < 0:
             raise ValueError("CUDA memory measurements cannot be negative.")

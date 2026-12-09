@@ -1,10 +1,6 @@
-"""Inference-only fallback for the one optional GVHMR KNN helper."""
-
 from __future__ import annotations
 
-
 def knn_points(p1, p2, *, K: int = 1, return_nn: bool = False):
-    """Return the PyTorch3D-compatible tuple using native PyTorch operations."""
 
     import torch
 

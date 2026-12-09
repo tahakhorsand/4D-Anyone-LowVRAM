@@ -1,5 +1,3 @@
-"""Frozen, timestep-independent conditioning used by the denoiser."""
-
 from __future__ import annotations
 
 import gc
@@ -31,9 +29,7 @@ PROMPT_CONTEXT_SOURCE_REVISION = "3f40b6dc4ca5c02dd23c9db74d9d2ccb82903b86"
 POSE_FEATURE_SHAPE = (3072, 31, 40, 22)
 POSE_ENCODER_BATCH_LIMIT = 6
 
-
 def load_prompt_context(path: str | Path):
-    """Load and validate the frozen UMT5 output consumed by the DiT."""
 
     import torch
 
@@ -80,34 +76,25 @@ def load_prompt_context(path: str | Path):
         )
     return context.contiguous()
 
-
 @dataclass(frozen=True)
 class PoseEncodingPlan:
-    """Fixed-shape PoseEncoder batches for one ordered camera layout."""
 
     batch_size: int
     packed_views: int
     feature_groups: tuple[tuple[int, ...], ...]
 
-
 def plan_pose_encoding(*, num_features: int, group_size: int, packed_views: int) -> PoseEncodingPlan:
-    """Partition camera indices while reserving packed-view null inputs.
-
-    Every PoseEncoder call uses the same batch shape.  This preserves the
-    released CUDA convolution path while bounding full-resolution inputs to six
-    videos.  Camera indices remain the only identity used after decoding.
-    """
 
     if num_features <= 0:
         raise FourDAnyoneError(f"Pose conditioning requires at least one camera, got {num_features}.")
-    if group_size <= 0 or num_features % group_size:
+    if group_size <= 0:
         raise FourDAnyoneError(
-            f"Pose camera count {num_features} must be divisible by positive group size {group_size}."
+            f"Pose camera group size must be positive, got {group_size}."
         )
     if packed_views <= 0:
         raise FourDAnyoneError(f"Pose conditioning requires packed views, got {packed_views}.")
 
-    batch_size = min(POSE_ENCODER_BATCH_LIMIT, group_size + packed_views)
+    batch_size = min(POSE_ENCODER_BATCH_LIMIT, min(group_size, num_features) + packed_views)
     feature_capacity = batch_size - packed_views
     if feature_capacity <= 0:
         raise FourDAnyoneError(f"Pose batch limit {POSE_ENCODER_BATCH_LIMIT} cannot hold {packed_views} packed views.")
@@ -117,10 +104,8 @@ def plan_pose_encoding(*, num_features: int, group_size: int, packed_views: int)
     )
     return PoseEncodingPlan(batch_size=batch_size, packed_views=packed_views, feature_groups=groups)
 
-
 @dataclass(frozen=True)
 class PoseFeatureBank:
-    """Owned CPU BF16 features in canonical camera-index order."""
 
     features: Tensor
     null_features: Tensor
@@ -158,7 +143,6 @@ class PoseFeatureBank:
         return int(self.null_features.shape[0])
 
     def allocate_group(self, size: int, device: str) -> Tensor:
-        """Allocate one reusable group buffer on the requested device."""
 
         import torch
 
@@ -167,7 +151,6 @@ class PoseFeatureBank:
         return torch.empty((size, *POSE_FEATURE_SHAPE), dtype=self.features.dtype, device=device)
 
     def copy_group(self, indices: tuple[int, ...], destination: Tensor) -> None:
-        """Copy canonical camera features into a reusable device buffer."""
 
         if not indices:
             raise FourDAnyoneError("A pose feature group cannot be empty.")
@@ -185,18 +168,14 @@ class PoseFeatureBank:
         for output_index, feature_index in enumerate(indices):
             destination[output_index].copy_(self.features[feature_index])
 
-
 @dataclass(frozen=True)
 class PoseFeatureCache:
-    """Pose features grouped by the RCP and target denoising layouts."""
 
     rcp: PoseFeatureBank | None
     target: PoseFeatureBank
 
-
 @dataclass(frozen=True)
 class _PoseEncodingJob:
-    """One complete fixed-shape PoseEncoder call."""
 
     feature_indices: tuple[int, ...]
     skeletons: tuple[ConditioningVideo, ...]
@@ -204,10 +183,8 @@ class _PoseEncodingJob:
     packed_views: int
     builder: _PoseFeatureBuilder
 
-
 @dataclass
 class _PoseFeatureBuilder:
-    """Gather independently computed batches into canonical camera order."""
 
     features: Tensor
     null_features: Tensor
@@ -225,27 +202,34 @@ class _PoseFeatureBuilder:
         for batch_index, feature_index in enumerate(job.feature_indices):
             self.features[feature_index].copy_(encoded[batch_index])
         if job.feature_indices[0] == 0:
-            null_start = len(job.feature_indices)
-            self.null_features.copy_(encoded[null_start : null_start + job.packed_views])
+            null_feature = encoded[len(job.feature_indices)]
+            for packed_index in range(job.packed_views):
+                self.null_features[packed_index].copy_(null_feature)
 
     def build(self) -> PoseFeatureBank:
         return PoseFeatureBank(features=self.features, null_features=self.null_features)
 
-
-def _encode_pose_batch(pose_encoder, videos):
-    """Encode one bounded batch and return its CPU-resident BF16 features."""
-
+def _encode_pose_batch(pose_encoder, videos, device: str = "cuda:0", *, empty_cache: bool = True):
     import torch
 
+    batch_size = videos.shape[0]
+    encoded_chunks = []
     with torch.inference_mode(), torch.autocast(device_type="cuda", dtype=torch.bfloat16):
-        encoded = pose_encoder(videos)
-    expected = (videos.shape[0], *POSE_FEATURE_SHAPE)
-    if tuple(encoded.shape) != expected or encoded.dtype != torch.bfloat16:
-        raise FourDAnyoneError(
-            f"PoseEncoder returned dtype={encoded.dtype}, shape={tuple(encoded.shape)}; expected BF16 {expected}."
-        )
-    return encoded.detach().to(device="cpu").contiguous()
+        for i in range(batch_size):
+            chunk = videos[i : i + 1].to(device=device, non_blocking=True)
+            encoded = pose_encoder(chunk)
+            encoded_chunks.append(encoded.detach().to(device="cpu").contiguous())
+            del chunk, encoded
+            if empty_cache:
+                torch.cuda.empty_cache()
 
+    result = torch.cat(encoded_chunks, dim=0)
+    expected = (videos.shape[0], *POSE_FEATURE_SHAPE)
+    if tuple(result.shape) != expected or result.dtype != torch.bfloat16:
+        raise FourDAnyoneError(
+            f"PoseEncoder returned dtype={result.dtype}, shape={tuple(result.shape)}; expected BF16 {expected}."
+        )
+    return result
 
 def _pose_jobs(
     *,
@@ -253,7 +237,6 @@ def _pose_jobs(
     group_size: int,
     packed_views: int,
 ) -> tuple[tuple[_PoseEncodingJob, ...], _PoseFeatureBuilder]:
-    """Plan complete fixed-shape calls and their canonical output owner."""
 
     plan = plan_pose_encoding(
         num_features=len(skeletons),
@@ -273,21 +256,22 @@ def _pose_jobs(
     )
     return jobs, builder
 
-
 def _execute_pose_job(
     *,
     job: _PoseEncodingJob,
     pose_encoder,
     conditioning: Conditioning,
     device: str,
+    empty_cache: bool = True,
 ) -> None:
-    """Decode, encode, and gather one bounded pose batch."""
 
     import torch
 
     video_shape = None
     batch = None
     prefix = pose_encoder.temporal_prefix
+    needs_null = job.feature_indices[0] == 0
+    active_slots = len(job.skeletons) + (1 if needs_null else 0)
     for batch_index, skeleton in enumerate(job.skeletons):
         LOGGER.info("Loading skeleton conditioning from %s", skeleton.path.name)
         decoded = conditioning.load_skeleton_tensor([skeleton]).to(dtype=torch.bfloat16, device="cpu").contiguous()
@@ -297,24 +281,22 @@ def _execute_pose_job(
         if video_shape is None:
             video_shape = current_shape
             batch = torch.empty(
-                (job.batch_size, video_shape[0], video_shape[1] + prefix, *video_shape[2:]),
+                (active_slots, video_shape[0], video_shape[1] + prefix, *video_shape[2:]),
                 dtype=torch.bfloat16,
-                device=device,
+                device="cpu",
             ).fill_(-1)
         elif current_shape != video_shape:
             raise FourDAnyoneError(
                 f"Skeleton {skeleton.path} has shape {tuple(decoded.shape)}, expected {(1, *video_shape)}."
             )
-        # Construct the exact contiguous input previously produced by cat in
-        # PoseEncoder. Null slots remain -1, including their temporal prefix.
+
         batch[batch_index, :, :prefix].copy_(decoded[0, :, :1])
         batch[batch_index, :, prefix:].copy_(decoded[0])
         del decoded
 
-    encoded = _encode_pose_batch(pose_encoder, batch)
+    encoded = _encode_pose_batch(pose_encoder, batch, device=device, empty_cache=empty_cache)
     job.builder.store(job, encoded)
     del batch, encoded
-
 
 def build_pose_feature_cache(
     *,
@@ -322,12 +304,6 @@ def build_pose_feature_cache(
     checkpoint_path: str | Path,
     devices: tuple[str, ...],
 ) -> PoseFeatureCache:
-    """Encode all fixed-shape pose jobs on an ordered CUDA device pool.
-
-    One worker owns one PoseEncoder and one full-resolution batch at a time.
-    This bounds host/device memory while independent jobs execute concurrently;
-    builders restore canonical camera order regardless of completion order.
-    """
 
     import torch
 
@@ -374,13 +350,15 @@ def build_pose_feature_cache(
                     pose_encoder=pose_encoder,
                     conditioning=conditioning,
                     device=device,
+                    empty_cache=(worker_count == 1),
                 )
         except BaseException:
             stopped.set()
             raise
         finally:
             pose_encoder.to("cpu")
-            torch.cuda.empty_cache()
+            if worker_count == 1:
+                torch.cuda.empty_cache()
 
     with ThreadPoolExecutor(max_workers=worker_count, thread_name_prefix="pose") as pool:
         futures = [pool.submit(run, worker_index) for worker_index in range(worker_count)]
@@ -395,6 +373,8 @@ def build_pose_feature_cache(
 
     pose_encoders.clear()
     gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
     return PoseFeatureCache(
         rcp=None if rcp_builder is None else rcp_builder.build(),
         target=target_builder.build(),

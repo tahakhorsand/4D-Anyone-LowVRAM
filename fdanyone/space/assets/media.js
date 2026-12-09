@@ -96,7 +96,7 @@ export function createMediaView(root, data, showNote) {
                 item.playback.pause();
                 if (!near && item.lease) releaseVideo(item);
                 else if (item.lease && item.releaseTimer === null) {
-                    // Retain a just-hidden decoder briefly for quick scroll reversals.
+
                     item.releaseTimer = setTimeout(() => {
                         if (!item.visible && item !== maximized) releaseVideo(item);
                     }, 1500);
@@ -104,7 +104,7 @@ export function createMediaView(root, data, showNote) {
             }
             item.visible = visible;
         }
-        // Offscreen clips must not compete with the initial scene download.
+
         if (connected) cache.prefetch(nearby);
         requestTick();
     }

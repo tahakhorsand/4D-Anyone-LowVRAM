@@ -1,5 +1,3 @@
-"""Full training checkpoints and independent, pickle-free rendering models."""
-
 import json
 import os
 from pathlib import Path
@@ -11,15 +9,12 @@ from fdanyone.io import sha256_file
 
 from .gaussian import Gaussians
 
-# Preserve positions and sensitive temporal parameters; compact appearance/shape.
 RENDER_DTYPES = {name: np.float32 if name in ("xyz", "time", "time_scale") else np.float16 for name in Gaussians.names}
-
 
 def perceptual_identity(weights):
     if weights is None:
         return None
     return sha256_file(weights)
-
 
 def save_checkpoint(
     path,
@@ -55,12 +50,11 @@ def save_checkpoint(
         cuda_rng=torch.cuda.get_rng_state(model.xyz.device),
         background_rng=background_rng,
     )
-    # Publish the render model first; the PT replacement commits the saved step.
+
     save_render_model(path.with_suffix(".npz"), payload)
     temporary = path.with_name(path.name + ".tmp")
     torch.save(payload, temporary)
     os.replace(temporary, path)
-
 
 def load_checkpoint(path, device="cuda"):
     payload = torch.load(path, map_location="cpu", weights_only=True, mmap=True)
@@ -71,18 +65,15 @@ def load_checkpoint(path, device="cuda"):
         raise ValueError("Checkpoint has empty/nonfinite Gaussians")
     return payload, model
 
-
 def render_config(saved):
-    """The only training settings needed by standalone rendering."""
+
     fields = ("image_scale", "space_scale", "near", "far", "marginal_threshold")
     missing = set(fields) - saved.keys()
     if missing:
         raise ValueError(f"Checkpoint lacks rendering settings: {sorted(missing)}")
     return {key: saved[key] for key in fields}
 
-
-def save_render_model(path, payload):
-    """Compress render parameters without changing the FP32 training payload."""
+def save_render_model(path, payload, *, compress=True):
     path = Path(path)
     if path.suffix != ".npz":
         raise ValueError("Render models use .npz")
@@ -98,13 +89,13 @@ def save_render_model(path, payload):
         arrays[name] = array
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + ".tmp")
+    saver = np.savez_compressed if compress else np.savez
     with temporary.open("wb") as stream:
-        np.savez_compressed(stream, metadata=encoded, **arrays)
+        saver(stream, metadata=encoded, **arrays)
     os.replace(temporary, path)
 
-
 def load_render_model(path, device="cuda"):
-    """Load the standalone NPZ model; training checkpoints are a separate format."""
+
     if Path(path).suffix != ".npz":
         raise ValueError("Rendering requires a .npz model, not a training .pt checkpoint")
     with np.load(path, allow_pickle=False) as archive:
@@ -148,3 +139,103 @@ def load_render_model(path, device="cuda"):
             tensors[name] = torch.from_numpy(array).to(device)
     render_config(metadata["config"])
     return metadata, Gaussians(tensors, degree)
+
+def _rotation_matrix_to_quaternion(matrices):
+    trace = matrices[:, 0, 0] + matrices[:, 1, 1] + matrices[:, 2, 2]
+    quats = matrices.new_zeros((matrices.shape[0], 4))
+    pos = trace > 0
+    if pos.any():
+        s = torch.sqrt((trace[pos] + 1.0).clamp_min(1e-12)) * 2.0
+        quats[pos, 0] = 0.25 * s
+        quats[pos, 1] = (matrices[pos, 2, 1] - matrices[pos, 1, 2]) / s
+        quats[pos, 2] = (matrices[pos, 0, 2] - matrices[pos, 2, 0]) / s
+        quats[pos, 3] = (matrices[pos, 1, 0] - matrices[pos, 0, 1]) / s
+    rem = ~pos
+    if rem.any():
+        m = matrices[rem]
+        q = quats[rem]
+        c0 = (m[:, 0, 0] > m[:, 1, 1]) & (m[:, 0, 0] > m[:, 2, 2])
+        c1 = (~c0) & (m[:, 1, 1] > m[:, 2, 2])
+        c2 = (~c0) & (~c1)
+        if c0.any():
+            s = torch.sqrt((1.0 + m[c0, 0, 0] - m[c0, 1, 1] - m[c0, 2, 2]).clamp_min(1e-12)) * 2.0
+            q[c0, 0] = (m[c0, 2, 1] - m[c0, 1, 2]) / s
+            q[c0, 1] = 0.25 * s
+            q[c0, 2] = (m[c0, 0, 1] + m[c0, 1, 0]) / s
+            q[c0, 3] = (m[c0, 0, 2] + m[c0, 2, 0]) / s
+        if c1.any():
+            s = torch.sqrt((1.0 + m[c1, 1, 1] - m[c1, 0, 0] - m[c1, 2, 2]).clamp_min(1e-12)) * 2.0
+            q[c1, 0] = (m[c1, 0, 2] - m[c1, 2, 0]) / s
+            q[c1, 1] = (m[c1, 0, 1] + m[c1, 1, 0]) / s
+            q[c1, 2] = 0.25 * s
+            q[c1, 3] = (m[c1, 1, 2] + m[c1, 2, 1]) / s
+        if c2.any():
+            s = torch.sqrt((1.0 + m[c2, 2, 2] - m[c2, 0, 0] - m[c2, 1, 1]).clamp_min(1e-12)) * 2.0
+            q[c2, 0] = (m[c2, 1, 0] - m[c2, 0, 1]) / s
+            q[c2, 1] = (m[c2, 0, 2] + m[c2, 2, 0]) / s
+            q[c2, 2] = (m[c2, 1, 2] + m[c2, 2, 1]) / s
+            q[c2, 3] = 0.25 * s
+        quats[rem] = q
+    return torch.nn.functional.normalize(quats, dim=-1)
+
+@torch.no_grad()
+def export_ply(model_path, output_path, frame_index=0, device="cpu"):
+    payload, model = load_render_model(model_path, device=device)
+    model.eval()
+    config = render_config(payload["config"])
+    times = payload["times"]
+    idx = max(0, min(len(times) - 1, int(frame_index)))
+    time_value = float(times[idx])
+    spatial, velocity, variance = model.covariance(packed=False)
+    dt = time_value - model.time
+    marginal = torch.exp(-0.5 * dt.square() / variance)
+    indices = torch.where(marginal[:, 0] > config["marginal_threshold"])[0]
+    if not len(indices):
+        raise ValueError(f"No active Gaussians at frame {idx}")
+    xyz = (model.xyz[indices] + velocity[indices] * dt[indices]).cpu().numpy().astype(np.float32)
+    opacity_prob = (model.opacity[indices].sigmoid() * marginal[indices, :1]).clamp(1e-6, 1.0 - 1e-6)
+    opacity = torch.logit(opacity_prob).cpu().numpy().astype(np.float32)
+    eigvals, eigvecs = torch.linalg.eigh(spatial[indices].float())
+    det = torch.linalg.det(eigvecs)
+    flip = det < 0
+    if flip.any():
+        eigvecs = eigvecs.clone()
+        eigvecs[flip, :, 0] *= -1.0
+    scales = (0.5 * torch.log(eigvals.clamp_min(1e-12))).cpu().numpy().astype(np.float32)
+    rotations = _rotation_matrix_to_quaternion(eigvecs).cpu().numpy().astype(np.float32)
+    dc = model.dc[indices].reshape(len(indices), 3).cpu().numpy().astype(np.float32)
+    sh_count = (payload["degree"] + 1) ** 2 - 1
+    if sh_count > 0:
+        sh = model.sh[indices, :sh_count].transpose(1, 2).reshape(len(indices), sh_count * 3).cpu().numpy().astype(np.float32)
+    else:
+        sh = np.zeros((len(indices), 0), dtype=np.float32)
+    normals = np.zeros_like(xyz, dtype=np.float32)
+    rest_names = [f"f_rest_{i}" for i in range(sh.shape[1])]
+    names = [
+        "x", "y", "z", "nx", "ny", "nz",
+        "f_dc_0", "f_dc_1", "f_dc_2",
+        *rest_names,
+        "opacity",
+        "scale_0", "scale_1", "scale_2",
+        "rot_0", "rot_1", "rot_2", "rot_3",
+    ]
+    dtype = np.dtype([(name, "<f4") for name in names])
+    vertices = np.empty(len(indices), dtype=dtype)
+    packed = np.concatenate([xyz, normals, dc, sh, opacity, scales, rotations], axis=1)
+    for col, name in enumerate(names):
+        vertices[name] = packed[:, col]
+    output_path = Path(output_path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    header = (
+        "ply\n"
+        "format binary_little_endian 1.0\n"
+        f"element vertex {len(indices)}\n"
+        + "".join(f"property float {name}\n" for name in names)
+        + "end_header\n"
+    ).encode("ascii")
+    temporary = output_path.with_name(output_path.name + ".tmp")
+    with temporary.open("wb") as stream:
+        stream.write(header)
+        vertices.tofile(stream)
+    os.replace(temporary, output_path)
+    return output_path

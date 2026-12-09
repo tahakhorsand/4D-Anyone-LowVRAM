@@ -1,5 +1,5 @@
-"""Read-only Gaussian playback on one CUDA worker, with bounded temporal caches."""
-
+import gc
+import os
 import time
 from collections import OrderedDict
 from fractions import Fraction
@@ -15,13 +15,13 @@ from ..rasterizer import Camera, render
 from .camera import initial_pose
 from .grid import GroundGrid
 
-
 class PlaybackModel:
-    def __init__(self, model, threshold, cache_bytes=64 * 1024**2):
+    def __init__(self, model, threshold, cache_bytes=16 * 1024**2, render_device="cuda"):
         self.model = model
         self.xyz = model.xyz
         self.conditional = model.covariance(packed=True)
         self.threshold, self.cache_bytes = threshold, cache_bytes
+        self.render_device = torch.device(render_device)
         self.indices = OrderedDict()
         self.used_bytes = 0
 
@@ -41,11 +41,23 @@ class PlaybackModel:
                 self.indices[time] = indices
         else:
             self.indices[time] = indices
+        if self.model.xyz.device != self.render_device:
+            cpu_center = camera_center.detach().to(self.model.xyz.device)
+            cpu_vis = (lambda pts: visibility(pts.to(self.render_device)).to(self.model.xyz.device)) if visibility is not None else None
+            xyz, cov, rgb, opacity, active = evaluate_conditional(
+                self.model, self.conditional, time, cpu_center, threshold, cpu_vis, indices
+            )
+            return (
+                xyz.to(self.render_device),
+                cov.to(self.render_device),
+                rgb.to(self.render_device),
+                opacity.to(self.render_device),
+                active,
+            )
         return evaluate_conditional(self.model, self.conditional, time, camera_center, threshold, visibility, indices)
 
-
 class Renderer:
-    def __init__(self, model_path, device="cuda", title=None, *, ground_grid=True):
+    def __init__(self, model_path, device="cuda", title=None, *, ground_grid=True, ram_backed=False):
         if not str(device).startswith("cuda"):
             raise ValueError("The interactive renderer requires CUDA")
         device = torch.device(device)
@@ -54,23 +66,68 @@ class Renderer:
         torch.cuda.set_device(device)
         torch.set_num_threads(4)
         self.device = device
+        self.ram_backed = bool(ram_backed or os.environ.get("FDANYONE_VIEWER_RAM", "0") == "1")
         self.started = time.perf_counter()
-        payload, model = load_render_model(model_path, device)
-        self.config = render_config(payload["config"])
-        self.cameras, self.times = payload["cameras"], payload["times"]
-        self.fps, self.step = float(Fraction(payload["fps"])), payload["step"]
-        if not self.times or self.fps <= 0:
-            raise ValueError("Checkpoint timeline is empty or invalid")
+        self.model_path = Path(model_path)
         self.title = title or Path(model_path).stem
-        del payload
-        model.eval().requires_grad_(False)
-        with torch.inference_mode():
-            self.model = PlaybackModel(model, self.config["marginal_threshold"])
-        self.pose = initial_pose(self.cameras)
-        self.grid = GroundGrid.from_model(model, self.cameras, self.config["space_scale"]) if ground_grid else None
+        self.ground_grid = ground_grid
+        self.model = None
+        self.config = None
+        self.cameras = None
+        self.times = None
+        self.fps = None
+        self.step = 0
+        self.pose = None
+        self.grid = None
         self.last_camera = None
         self.camera_key = None
-        self.metadata = dict(
+        self.metadata = {}
+        self.reload(self.model_path, initial=True)
+
+    @torch.inference_mode()
+    def reload(self, model_path=None, *, initial=False):
+        target = Path(model_path or self.model_path)
+        load_device = "cpu" if self.ram_backed else self.device
+        payload, model = load_render_model(target, load_device)
+        config = render_config(payload["config"])
+        cameras, times = payload["cameras"], payload["times"]
+        fps, step = float(Fraction(payload["fps"])), payload["step"]
+        if not times or fps <= 0:
+            raise ValueError("Checkpoint timeline is empty or invalid")
+        del payload
+        model.eval().requires_grad_(False)
+        new_playback = PlaybackModel(model, config["marginal_threshold"], render_device=self.device)
+        old_playback = self.model
+        self.model_path = target
+        self.config = config
+        self.cameras = cameras
+        self.times = times
+        self.fps = fps
+        self.step = step
+        self.model = new_playback
+        del old_playback
+        gc.collect()
+        torch.cuda.empty_cache()
+        if initial or self.pose is None:
+            self.pose = initial_pose(self.cameras)
+            self.grid = GroundGrid.from_model(model, self.cameras, self.config["space_scale"]) if self.ground_grid else None
+            self.last_camera = None
+            self.camera_key = None
+        stride = max(1, len(model) // 50000)
+        xyz_sub = model.xyz[::stride]
+        vis_sub = model.opacity[::stride, 0].sigmoid() > 0.1
+        pts_world = (xyz_sub[vis_sub] if vis_sub.any() else xyz_sub).detach().cpu() * float(self.config["space_scale"])
+        q_lo = torch.quantile(pts_world, 0.01, dim=0) - 0.15
+        q_hi = torch.quantile(pts_world, 0.99, dim=0) + 0.15
+        subject_bounds = [
+            round(float(q_lo[0]), 2),
+            round(float(q_lo[1]), 2),
+            round(float(q_lo[2]), 2),
+            round(float(q_hi[0]), 2),
+            round(float(q_hi[1]), 2),
+            round(float(q_hi[2]), 2),
+        ]
+        self.metadata.update(
             title=self.title,
             frames=len(self.times),
             fps=self.fps,
@@ -80,7 +137,10 @@ class Renderer:
             points=len(model),
             step=self.step,
             camera=self.pose,
+            subject_bounds=subject_bounds,
         )
+        torch.cuda.empty_cache()
+        return self.step, len(model)
 
     @torch.inference_mode()
     def tensors(self, camera, frame):
@@ -106,8 +166,7 @@ class Renderer:
         rgb, alpha = self.tensors(request["camera"], request["frame"])
         value = {"black": 0.0, "gray": 0.5, "white": 1.0}[request["background"]]
         if request.get("layers", False):
-            # RGB is already opacity-weighted; transmit alpha separately without
-            # unpremultiplication, gamma conversion or a baked background.
+
             pixels = torch.cat((rgb, alpha), 0).clamp(0, 1).mul(255).round().byte()
             pixels = pixels.permute(1, 2, 0).contiguous().cpu().numpy()
             projection = self.grid.projection(request["camera"]) if self.grid is not None else None
@@ -128,7 +187,6 @@ class Renderer:
         elapsed = (time.perf_counter() - started) * 1000
         return pixels, dict(render_ms=elapsed, active_cache_bytes=self.model.used_bytes)
 
-
 def encode_image(pixels, quality):
     started = time.perf_counter()
     extension = ".png" if quality == "lossless" else ".jpg"
@@ -139,7 +197,6 @@ def encode_image(pixels, quality):
         raise RuntimeError("Could not encode the rendered image")
     return encoded.tobytes(), (time.perf_counter() - started) * 1000
 
-
 def encode_frame(pixels, quality):
     started = time.perf_counter()
     if pixels.shape[2] == 3:
@@ -148,8 +205,7 @@ def encode_frame(pixels, quality):
     alpha = cv2.extractChannel(pixels, 3)
     x, y, width, height = cv2.boundingRect(alpha)
     if width and height:
-        # Omit only transparent margins, never resample the subject. Align JPEG
-        # blocks with the original frame and keep padding around the silhouette.
+
         right = min(pixels.shape[1], ((x + width + 23) // 16) * 16)
         bottom = min(pixels.shape[0], ((y + height + 23) // 16) * 16)
         x, y = max(0, ((x - 8) // 16) * 16), max(0, ((y - 8) // 16) * 16)

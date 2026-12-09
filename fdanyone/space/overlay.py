@@ -1,5 +1,3 @@
-"""Export the recovered mesh in the source camera for a lightweight WebGL overlay."""
-
 from __future__ import annotations
 
 import uuid
@@ -9,11 +7,9 @@ import numpy as np
 
 from fdanyone.skeleton.keypoints import BLUE, LINKS, VISIBLE_KEYPOINT_IDS, keypoint_color
 
-
 def camera_points(points: np.ndarray, transforms: np.ndarray) -> np.ndarray:
-    """Invert per-frame OpenCV camera-to-world poses without changing geometry."""
-    return np.einsum("fvi,fij->fvj", points - transforms[:, None, :3, 3], transforms[:, :3, :3]).astype("<f4")
 
+    return np.einsum("fvi,fij->fvj", points - transforms[:, None, :3, 3], transforms[:, :3, :3]).astype("<f4")
 
 def export_overlay(body: dict, directory: Path) -> dict:
     directory.mkdir(parents=True, exist_ok=True)

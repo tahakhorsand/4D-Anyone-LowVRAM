@@ -1,10 +1,3 @@
-"""Locate the model files used by 4DAnyone.
-
-Every published file is anchored by one immutable Hugging Face revision and
-downloaded on demand. ``fdanyone.download`` fetches missing files;
-the resolvers here only locate them.
-"""
-
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -27,6 +20,12 @@ BIREFNET_FILES = (
 )
 
 CHECKPOINT = "4danyone/model.safetensors"
+PREQUANTIZED_CHECKPOINTS = {
+    "int8": "4danyone/model-turbo-int8.safetensors",
+    "nvfp4": "4danyone/model-turbo-nvfp4.safetensors",
+    "q4_k_m": "4danyone/model-turbo-q4_k_m.safetensors",
+    "nf4": "4danyone/model-turbo-nf4.safetensors",
+}
 MHR70_REGRESSOR = "4danyone/smplx_to_goliath70.pt"
 WAN_VAE = "4danyone/Wan2.2_VAE.pth"
 PROMPT_CONTEXT = "4danyone/prompt_context.safetensors"
@@ -80,8 +79,6 @@ EXAMPLE_FILES = (
     "data/source/pexels/8431510-uhd_2160_4096_25fps.mp4",
 )
 
-# Upstream GVHMR resolves its model files relative to its own checkout, so the
-# install commands link each downloaded file to the location GVHMR expects.
 GVHMR_LINKS = (
     (GVHMR_CHECKPOINT, "inputs/checkpoints/gvhmr/gvhmr_siga24_release.ckpt"),
     (HMR2_CHECKPOINT, "inputs/checkpoints/hmr2/epoch=10-step=25000.ckpt"),
@@ -90,19 +87,16 @@ GVHMR_LINKS = (
     (SMPLX_MODEL, "inputs/checkpoints/body_models/smplx/SMPLX_NEUTRAL.npz"),
 )
 
-
 @dataclass(frozen=True)
 class BaseAssets:
     vae: Path
     prompt_context: Path
-
 
 def _require_file(path: Path, label: str, command: str) -> Path:
     resolved = path.expanduser().resolve()
     if not resolved.is_file():
         raise AssetError(f"{label} does not exist: {resolved}. Run `python {command}` to install it.")
     return resolved
-
 
 def resolve_checkpoint(path: str | Path | None = None, model_dir: str | Path = "models") -> Path:
     if path is not None:
@@ -112,9 +106,14 @@ def resolve_checkpoint(path: str | Path | None = None, model_dir: str | Path = "
         return resolved
     return _require_file(Path(model_dir) / CHECKPOINT, "Checkpoint", "scripts/download_model.py")
 
+def resolve_prequantized_checkpoint(model_dir: str | Path = "models", quantization: str = "none") -> Path | None:
+    rel = PREQUANTIZED_CHECKPOINTS.get(str(quantization or "none").strip().lower())
+    if not rel:
+        return None
+    candidate = Path(model_dir).expanduser().resolve() / rel
+    return candidate if candidate.is_file() else None
 
 def resolve_turbo_lora(model_dir: str | Path = "models") -> Path:
-    """Resolve and authenticate the exact Wan2.2 5B Turbo LoRA."""
 
     resolved = _require_file(Path(model_dir) / TURBO_LORA, "Turbo LoRA", "scripts/download_model.py")
     size = resolved.stat().st_size
@@ -125,7 +124,6 @@ def resolve_turbo_lora(model_dir: str | Path = "models") -> Path:
         raise AssetError(f"Turbo LoRA SHA-256 mismatch: {digest} != {TURBO_LORA_SHA256} ({resolved})")
     return resolved
 
-
 def resolve_regressor(path: str | Path | None = None, model_dir: str | Path = "models") -> Path:
     if path is not None:
         resolved = Path(path).expanduser().resolve()
@@ -134,16 +132,13 @@ def resolve_regressor(path: str | Path | None = None, model_dir: str | Path = "m
         return resolved
     return _require_file(Path(model_dir) / MHR70_REGRESSOR, "MHR70 regressor", "scripts/download_model.py")
 
-
 def resolve_foreground_model(model_dir: str | Path = "models") -> Path:
     root = Path(model_dir).expanduser() / BIREFNET_DIR
     for relative in BIREFNET_FILES:
         _require_file(root / relative, "BiRefNet file", "scripts/download_model.py")
     return root.resolve()
 
-
 def resolve_perceptual_vgg19(model_dir: str | Path = "models") -> Path:
-    """Resolve the converted VGG-19 weights used by perceptual reconstruction."""
 
     return _require_file(
         Path(model_dir) / PERCEPTUAL_VGG19,
@@ -151,9 +146,7 @@ def resolve_perceptual_vgg19(model_dir: str | Path = "models") -> Path:
         "scripts/download_model.py",
     )
 
-
 def resolve_base_assets(model_dir: str | Path = "models") -> BaseAssets:
-    """Resolve the local VAE and frozen prompt conditioning."""
 
     root = Path(model_dir).expanduser()
     return BaseAssets(

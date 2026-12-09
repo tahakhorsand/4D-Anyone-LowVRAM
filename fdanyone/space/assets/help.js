@@ -24,7 +24,7 @@ sidebar.addEventListener('toggle', event => {
 sidebar.addEventListener('keydown', event => {
   const card = sidebar.querySelector('.option-help:popover-open');
   if (!card) return;
-  // Description shortcuts must not reach the scene's keyboard controls.
+
   event.stopPropagation();
   if (event.key === 'Escape') {
     event.preventDefault();

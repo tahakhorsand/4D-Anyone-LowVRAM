@@ -6,8 +6,7 @@
   display: grid; grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr) minmax(0, var(--target-panel-height, 30%)); background: #121214; }
 .scene-stage { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
-/* Rerun 0.37.1 draws its recording strip and view title inside the canvas.
-   Keep those 52 px above this single-scene viewport without rescaling the scene. */
+
 .rerun-canvas { position: relative; width: 100%; height: calc(100% + 52px); top: -52px; }
 .rerun-canvas > canvas { display: block; width: 100% !important; height: 100% !important; }
 .scene-play { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 2;

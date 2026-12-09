@@ -1,5 +1,3 @@
-"""Persist the original inference request independently of output publication."""
-
 from __future__ import annotations
 
 import json
@@ -13,9 +11,7 @@ from fdanyone.io import sha256_file, write_json
 REQUEST_FILE = ".4danyone-request.json"
 REQUEST_VERSION = 2
 
-
 def read_run_request(directory: str | Path) -> dict | None:
-    """Read a request in the current format without changing its arguments."""
 
     path = Path(directory) / REQUEST_FILE
     if not path.exists() and not path.is_symlink():
@@ -45,9 +41,7 @@ def read_run_request(directory: str | Path) -> dict | None:
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise ConfigurationError(f"Cannot read saved inference settings: {path}.") from exc
 
-
 def save_run_request(directory: str | Path, options: dict, **fields) -> dict:
-    """Call while reserving the output; never place orchestration files in staging."""
 
     directory = Path(directory)
     previous = read_run_request(directory) or {}
@@ -73,7 +67,6 @@ def save_run_request(directory: str | Path, options: dict, **fields) -> dict:
     }
     write_json(directory / REQUEST_FILE, value)
     return value
-
 
 def _file_identity(path: Path, previous: dict) -> dict:
     stat = path.stat()

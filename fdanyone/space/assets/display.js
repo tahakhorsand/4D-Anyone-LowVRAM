@@ -1,4 +1,3 @@
-// Gradio boundary: replace recordings, serialize camera deltas and own teardown.
 const root = element.querySelector('.space-display');
 const loading = root.querySelector('.scene-loading');
 const note = root.querySelector('.display-note');
@@ -32,6 +31,7 @@ async function load(data, token, signal) {
     }
     clear();
     if (!data) { setLoading('Preparing Preview'); return; }
+    if (data.empty) { setLoading(data.message || 'Select a project/shot or upload a source video to begin.', true); return; }
     const [{openScene}, {createMediaView}] = await modules;
     signal.throwIfAborted();
     showNote(data.notes.join(' '));
@@ -51,7 +51,7 @@ async function load(data, token, signal) {
 }
 function update() {
     const data = props.value;
-    // Camera edits retain the current recording; a new scene cancels old work.
+
     if (!data?.layout_only) {
         revision++;
         abort.abort(); abort = new AbortController();

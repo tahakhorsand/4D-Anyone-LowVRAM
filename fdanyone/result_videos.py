@@ -1,20 +1,14 @@
-"""Canonical target-video paths shared by publication and result consumers."""
-
 from __future__ import annotations
 
 from pathlib import Path
 
 from fdanyone.errors import FourDAnyoneError
 
-
 def target_video_path(camera_id: int) -> Path:
-    """Return the relative publication path for a target camera."""
 
     return Path("videos") / f"{camera_id:02d}.mp4"
 
-
 def read_target_videos(root: Path, cameras: list[dict]) -> tuple[Path, ...]:
-    """Read the canonical camera-indexed videos, contained within the result."""
 
     if not cameras or [camera.get("camera_id") for camera in cameras] != list(range(len(cameras))):
         raise FourDAnyoneError("Target cameras must be ordered by camera ID.")

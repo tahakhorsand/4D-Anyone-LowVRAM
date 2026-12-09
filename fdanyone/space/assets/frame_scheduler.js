@@ -1,5 +1,3 @@
-// One Rerun instance, one pending browser frame. Eframe's recursive rAF request
-// stays queued while idle; input, new data and decoded frames wake it explicitly.
 export function createFrameScheduler(fps) {
     const callbacks = new Map();
     const observers = new Set();
@@ -31,8 +29,7 @@ export function createFrameScheduler(fps) {
             timer = null;
             frame = requestAnimationFrame(draw);
         };
-        // Queue rAF slightly early: browser timers may be coalesced with vsync,
-        // and requesting at the deadline can otherwise miss an entire video frame.
+
         const delay = deadline - now - Math.min(1000 / 60, interval / 2);
         if (delay > 0) timer = setTimeout(enqueue, delay);
         else enqueue();
@@ -41,8 +38,7 @@ export function createFrameScheduler(fps) {
         frame = null;
         if (disposed || !active(now)) return;
         lastFrame = now;
-        // Keep the cadence when the display rate is not a multiple of the video
-        // rate. Skip missed slots after a stall instead of drawing catch-up frames.
+
         deadline = now - deadline >= interval ? now + interval : deadline + interval;
         const batch = [...callbacks.keys()];
         for (const id of batch) {
@@ -77,8 +73,7 @@ export function createFrameScheduler(fps) {
         },
         alignTime(seconds) {
             if (!playing || performance.now() < interactiveUntil || !Number.isFinite(seconds)) return;
-            // Present near the middle of the next video frame, not its boundary.
-            // Display/vsync jitter would otherwise repeat one frame and skip the next.
+
             deadline = lastFrame + ((Math.floor(seconds * fps) + 1.5) / fps - seconds) * 1000;
             cancelPending();
             schedule();

@@ -1,5 +1,3 @@
-"""Apply the pinned Wan2.2 Turbo difference-LoRA to a resident DiT."""
-
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -22,13 +20,11 @@ _FUSED_METADATA_KEYS = (
     "4danyone.turbo_lora",
 )
 
-
 def _stem(key: str, suffix: str) -> str:
     stem = key[: -len(suffix)]
     if not stem.startswith(_PREFIX):
         raise ValueError(f"Turbo tensor lacks the {_PREFIX!r} prefix: {key}")
     return stem.removeprefix(_PREFIX)
-
 
 def _direct_target(state_dict: Mapping[str, Tensor], stem: str) -> str:
     candidates = tuple(key for key in (stem, f"{stem}.weight") if key in state_dict)
@@ -36,14 +32,11 @@ def _direct_target(state_dict: Mapping[str, Tensor], stem: str) -> str:
         raise ValueError(f"Turbo tensor {stem!r} must resolve to one base tensor, got {candidates}.")
     return candidates[0]
 
-
 def validate_turbo_base_metadata(base_metadata: Mapping[str, str] | None) -> None:
-    """Reject checkpoints that explicitly identify an earlier Turbo fusion."""
 
     fused_markers = sorted(set(base_metadata or {}).intersection(_FUSED_METADATA_KEYS))
     if fused_markers:
         raise AssetError(f"Refusing to apply Turbo to an already-fused checkpoint: {fused_markers}.")
-
 
 def _fuse_low_rank_delta(state_dict: Mapping[str, Tensor], adapter: Mapping[str, Tensor], down_key: str) -> None:
     import torch
@@ -75,7 +68,6 @@ def _fuse_low_rank_delta(state_dict: Mapping[str, Tensor], adapter: Mapping[str,
     merged.addmm_(up.float(), down.float())
     base.copy_(merged)
 
-
 def _fuse_direct_delta(state_dict: Mapping[str, Tensor], adapter: Mapping[str, Tensor], key: str) -> None:
     import torch
 
@@ -99,15 +91,7 @@ def _fuse_direct_delta(state_dict: Mapping[str, Tensor], adapter: Mapping[str, T
     merged.add_(delta.float())
     base.copy_(merged)
 
-
 def fuse_turbo_lora(model: nn.Module, adapter_path: str | Path) -> None:
-    """Fuse the fixed-strength Wan2.2 5B Turbo LoRA into one resident DiT.
-
-    The complete adapter remains in its serialized FP16 dtype on the target
-    device.  Each target uses one temporary FP32 base tensor, converts only its
-    current adapter components to FP32, and copies the merged result back into
-    the original base storage and dtype.
-    """
 
     state_dict = model.state_dict(keep_vars=True)
 

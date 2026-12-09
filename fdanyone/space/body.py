@@ -1,5 +1,3 @@
-"""Prepare reusable SMPL-X geometry on the CPU in an isolated process."""
-
 from __future__ import annotations
 
 import hashlib
@@ -16,9 +14,7 @@ import numpy as np
 from fdanyone.assets import MHR70_REGRESSOR, SMPLX_MODEL
 from fdanyone.errors import FourDAnyoneError
 
-
 def source_transforms(points_incam: np.ndarray, points_world: np.ndarray) -> np.ndarray:
-    """Fit the rigid source-camera pose between two versions of the same body."""
 
     source = np.asarray(points_incam, dtype=np.float64)
     target = np.asarray(points_world, dtype=np.float64)
@@ -33,7 +29,6 @@ def source_transforms(points_incam: np.ndarray, points_world: np.ndarray) -> np.
     transforms[:, :3, :3] = np.swapaxes(row_rotation, 1, 2)
     transforms[:, :3, 3] = target_mean - np.einsum("fi,fij->fj", source_mean, row_rotation)
     return transforms
-
 
 def prepare_body(request: dict) -> None:
     from fdanyone.motion.result import MotionResult
@@ -63,7 +58,6 @@ def prepare_body(request: dict) -> None:
         temporary.replace(destination)
     finally:
         temporary.unlink(missing_ok=True)
-
 
 def load_body(motion_dir: Path, model_dir: Path, gvhmr_root: Path, cache_dir: Path, check_cancelled) -> dict:
     files = [
@@ -123,7 +117,6 @@ def load_body(motion_dir: Path, model_dir: Path, gvhmr_root: Path, cache_dir: Pa
                     stop_process_group(process)
     with np.load(destination, allow_pickle=False) as data:
         return {name: data[name] for name in data.files}
-
 
 if __name__ == "__main__":
     prepare_body(json.loads(Path(sys.argv[1]).read_text()))

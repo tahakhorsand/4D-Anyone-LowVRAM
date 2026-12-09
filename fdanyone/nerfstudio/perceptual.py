@@ -1,5 +1,3 @@
-"""VGG-19 perceptual loss for Nerfstudio reconstruction."""
-
 from __future__ import annotations
 
 import warnings
@@ -15,9 +13,6 @@ from torch import nn
 
 from fdanyone.errors import AssetError
 
-# The reference objective reads these layers from the MatConvNet VGG-19
-# checkpoint and returns features after conv{1,2,3,4,5}_2. The final two VGG
-# convolutions and classifier are not evaluated by its forward pass.
 VGG19_CONV_CHANNELS = (
     (3, 64),
     (64, 64),
@@ -39,10 +34,9 @@ VGG19_POOL_AFTER = frozenset((2, 4, 8, 12))
 PERCEPTUAL_FEATURE_DIVISORS = (2.6, 4.8, 3.7, 5.6, 0.15)
 PERCEPTUAL_COMPUTE_DTYPES = ("float32", "bfloat16")
 
-
 @cache
 def _supports_bfloat16(device_index: int) -> bool:
-    # Check the tensor's GPU, and do not mistake BF16 emulation for native support.
+
     with torch.cuda.device(device_index):
         supported = torch.cuda.is_bf16_supported(including_emulation=False)
     if not supported:
@@ -54,7 +48,6 @@ def _supports_bfloat16(device_index: int) -> bool:
         )
     return supported
 
-
 def _autocast_context(compute_dtype: str, device: torch.device) -> AbstractContextManager:
     if compute_dtype not in PERCEPTUAL_COMPUTE_DTYPES:
         choices = ", ".join(PERCEPTUAL_COMPUTE_DTYPES)
@@ -65,10 +58,9 @@ def _autocast_context(compute_dtype: str, device: torch.device) -> AbstractConte
         raise RuntimeError("bfloat16 perceptual computation currently requires CUDA.")
     device_index = device.index if device.index is not None else torch.cuda.current_device()
     if not _supports_bfloat16(device_index):
-        # Override any surrounding mixed-precision context as well.
+
         return torch.autocast(device_type="cuda", enabled=False)
     return torch.autocast(device_type="cuda", dtype=torch.bfloat16)
-
 
 def _validated_weights(path: Path) -> Mapping[str, torch.Tensor]:
     try:
@@ -97,14 +89,7 @@ def _validated_weights(path: Path) -> Mapping[str, torch.Tensor]:
         raise AssetError(f"Perceptual VGG-19 weights contain unexpected tensors: {sorted(unexpected)}")
     return state
 
-
 class MatConvNetVGG19Features(nn.Module):
-    """Frozen MatConvNet VGG-19 features used by the perceptual objective.
-
-    The weights are non-persistent buffers: they move with the Nerfstudio model
-    but remain in the separately downloaded asset instead of being duplicated
-    into every Splatfacto checkpoint.
-    """
 
     def __init__(self, weights_path: str | Path) -> None:
         super().__init__()
@@ -140,7 +125,6 @@ class MatConvNetVGG19Features(nn.Module):
                 value = F.avg_pool2d(value, kernel_size=2, stride=2)
         return tuple(features)
 
-
 def perceptual_distance(
     prediction: torch.Tensor,
     target: torch.Tensor,
@@ -149,7 +133,6 @@ def perceptual_distance(
     *,
     include_rgb: bool = True,
 ) -> torch.Tensor:
-    """Apply the reference pixel/feature weighting to scaled images."""
 
     if len(prediction_features) != 5 or len(target_features) != 5:
         raise ValueError("The perceptual loss requires exactly five VGG feature tensors.")
@@ -158,12 +141,10 @@ def perceptual_distance(
         torch.mean(torch.abs(target_features[index] - prediction_features[index])) / divisor
         for index, divisor in enumerate(PERCEPTUAL_FEATURE_DIVISORS)
     )
-    # Removing the FP32 RGB term must not turn the feature sum into a BF16 reduction.
+
     return torch.stack(terms).to(prediction.dtype).sum() / 255.0
 
-
 class VGG19PerceptualLoss(nn.Module):
-    """The reconstruction objective's VGG-19 loss, not standard LPIPS."""
 
     def __init__(self, weights_path: str | Path, compute_dtype: str = "float32", *, include_rgb: bool = True) -> None:
         super().__init__()

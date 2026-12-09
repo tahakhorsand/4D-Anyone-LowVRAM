@@ -1,5 +1,3 @@
-"""Source-aware static-camera framing for the canonical camera ring."""
-
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
@@ -16,7 +14,6 @@ CLOSE_UP_BOTTOM = 0.35
 HALF_BODY_BOTTOM = 0.42
 _ANATOMY_COORDS = (0.0, 0.18, 0.45, 0.72, 0.94, 1.0)
 _FINGER_TOKENS = ("thumb", "index", "middle", "ring", "pinky")
-
 
 @dataclass(frozen=True)
 class InputFraming:
@@ -35,7 +32,6 @@ class InputFraming:
     def to_dict(self) -> dict[str, object]:
         return {**asdict(self), "fmask_used": True}
 
-
 @dataclass(frozen=True)
 class AdaptiveThresholds:
     closeup_strength: float
@@ -43,7 +39,6 @@ class AdaptiveThresholds:
     height_percentile: float
     width_target_ratio: float
     width_percentile: float
-
 
 @dataclass(frozen=True)
 class RadiusSolve:
@@ -53,7 +48,6 @@ class RadiusSolve:
     bound: str | None
     limiting_constraint: str
 
-
 @dataclass(frozen=True)
 class FocalSolve:
     focal_normalized: float
@@ -61,7 +55,6 @@ class FocalSolve:
     width_ratio: float
     bound: str | None
     limiting_constraint: str
-
 
 @dataclass(frozen=True)
 class ClipFraming:
@@ -91,14 +84,12 @@ class ClipFraming:
             "target_bound": self.target_bound,
         }
 
-
 def _name_index(names: Sequence[str]) -> dict[str, int]:
     normalized = [str(name).strip().lower().replace("_", "-") for name in names]
     mapping = dict(zip(normalized, range(len(normalized)), strict=True))
     if len(mapping) != len(normalized):
         raise ValueError("Keypoint names must be unique after normalization.")
     return mapping
-
 
 def _required_indices(names: Sequence[str]) -> dict[str, int]:
     required = ["nose", "left-eye", "right-eye", "left-ear", "right-ear", "neck"]
@@ -121,7 +112,6 @@ def _required_indices(names: Sequence[str]) -> dict[str, int]:
         raise ValueError(f"Missing framing keypoints: {missing}.")
     return {name: mapping[name] for name in required}
 
-
 def _sample_path(anchors: Sequence[np.ndarray], samples_per_segment: int) -> tuple[np.ndarray, np.ndarray]:
     point_chunks: list[np.ndarray] = []
     coordinate_chunks: list[np.ndarray] = []
@@ -137,7 +127,6 @@ def _sample_path(anchors: Sequence[np.ndarray], samples_per_segment: int) -> tup
         point_chunks.append(start[:, None] * (1.0 - weights[None, :, None]) + end[:, None] * weights[None, :, None])
         coordinate_chunks.append(_ANATOMY_COORDS[index] * (1.0 - weights) + _ANATOMY_COORDS[index + 1] * weights)
     return np.concatenate(point_chunks, axis=1), np.concatenate(coordinate_chunks)
-
 
 def anatomy_samples(
     keypoints: np.ndarray,
@@ -176,7 +165,6 @@ def anatomy_samples(
         coordinates.append(path_coordinates)
     return np.concatenate(paths, axis=1), np.concatenate(coordinates)
 
-
 def project_incam(points: np.ndarray, intrinsics: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     points = np.asarray(points, dtype=np.float64)
     cameras = np.asarray(intrinsics, dtype=np.float64)
@@ -195,10 +183,8 @@ def project_incam(points: np.ndarray, intrinsics: np.ndarray) -> tuple[np.ndarra
     xy = homogeneous[..., :2] / np.maximum(homogeneous[..., 2:3], 1e-8)
     return xy, depths
 
-
 def _inside(xy: np.ndarray, depths: np.ndarray, width: int, height: int) -> np.ndarray:
     return (depths > 1e-6) & (xy[..., 0] >= 0) & (xy[..., 0] < width) & (xy[..., 1] >= 0) & (xy[..., 1] < height)
-
 
 def _mask_support(xy: np.ndarray, inside: np.ndarray, masks: np.ndarray) -> np.ndarray:
     masks = np.asarray(masks)
@@ -218,7 +204,6 @@ def _mask_support(xy: np.ndarray, inside: np.ndarray, masks: np.ndarray) -> np.n
             support[frame_index, candidates] = dilated[pixels[:, 1], pixels[:, 0]] > 0
     return support
 
-
 def _torso_valid(vitpose: np.ndarray, width: int, height: int) -> np.ndarray:
     detector = np.asarray(vitpose, dtype=np.float64)
     if detector.ndim != 3 or detector.shape[1:] != (17, 3):
@@ -233,7 +218,6 @@ def _torso_valid(vitpose: np.ndarray, width: int, height: int) -> np.ndarray:
     shoulders = valid[:, 5] & valid[:, 6]
     torso = shoulders & (valid[:, 11] | valid[:, 12])
     return shoulders if float(torso.mean()) < 0.5 else torso
-
 
 def _alignment_error(
     projected: np.ndarray,
@@ -276,7 +260,6 @@ def _alignment_error(
         return None
     errors = np.linalg.norm(projected[:, [mapping[name] for name in coco_names]] - detector[..., :2], axis=-1)
     return float(np.median(errors[valid]) / height)
-
 
 def analyze_input_framing(
     incam_keypoints: np.ndarray,
@@ -342,13 +325,11 @@ def analyze_input_framing(
         confidence=round(confidence, 6),
     )
 
-
 def _camera_coordinates(points: np.ndarray, cameras: Sequence[Camera]) -> np.ndarray:
     world = np.asarray(points, dtype=np.float64)
     points_h = np.concatenate([world, np.ones((*world.shape[:-1], 1), dtype=np.float64)], axis=-1)
     w2c = np.asarray([camera.world_to_camera for camera in cameras], dtype=np.float64)
     return np.einsum("cij,fkj->cfki", w2c[:, :3], points_h)
-
 
 def projected_axis_ratios(
     points: np.ndarray,
@@ -365,7 +346,6 @@ def projected_axis_ratios(
     ratios[np.any(depths <= 1e-6, axis=2)] = np.inf
     return ratios.max(axis=0)
 
-
 def _selected(points: np.ndarray, names: Sequence[str], *, exclude_hands: bool, exclude_fingers: bool) -> np.ndarray:
     excluded = _FINGER_TOKENS
     if exclude_hands:
@@ -374,7 +354,6 @@ def _selected(points: np.ndarray, names: Sequence[str], *, exclude_hands: bool, 
         excluded = ()
     ids = [index for index, name in enumerate(names) if not any(token in name.lower() for token in excluded)]
     return np.asarray(points)[:, ids]
-
 
 def solve_radius(
     points: np.ndarray,
@@ -419,13 +398,11 @@ def solve_radius(
             break
     return result(upper, best, None)
 
-
 def adaptive_thresholds(profile: InputFraming) -> AdaptiveThresholds:
     strength = float(
         np.clip((FULL_BODY_BOTTOM - profile.visible_body_bottom) / (FULL_BODY_BOTTOM - CLOSE_UP_BOTTOM), 0.0, 1.0)
     )
     return AdaptiveThresholds(strength, 0.80 + 0.12 * strength, 95.0, 0.90 + 0.20 * strength, 80.0 - 30.0 * strength)
-
 
 def _cutoff_points(points: np.ndarray, coordinates: np.ndarray, cutoff: float) -> np.ndarray:
     path_length = points.shape[1] // 2
@@ -443,7 +420,6 @@ def _cutoff_points(points: np.ndarray, coordinates: np.ndarray, cutoff: float) -
             weight = (cutoff - local_coordinates[before]) / (local_coordinates[after] - local_coordinates[before])
             output.append(local_points[:, before] * (1.0 - weight) + local_points[:, after] * weight)
     return np.stack(output, axis=1)
-
 
 def _visible_anatomy(
     points: np.ndarray,
@@ -465,7 +441,6 @@ def _visible_anatomy(
         np.asarray(np.concatenate([core, arms], axis=1), dtype=np.float32),
         np.asarray(cutoff, dtype=np.float32),
     )
-
 
 def _solve_focal(
     core: np.ndarray,
@@ -501,13 +476,11 @@ def _solve_focal(
         unit_heights,
     )
 
-
 def _cutoff_ratio(points: np.ndarray, cameras: Sequence[Camera], focal: float, percentile: float) -> float:
     camera_points = _camera_coordinates(points, cameras)
     positions = 0.5 + focal * camera_points[..., 1] / np.maximum(camera_points[..., 2], 1e-6)
     positions[camera_points[..., 2] <= 1e-6] = np.nan
     return float(np.percentile(positions[np.isfinite(positions)], percentile))
-
 
 def solve_clip_framing(
     keypoints: np.ndarray,

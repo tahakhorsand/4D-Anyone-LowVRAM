@@ -1,5 +1,3 @@
-"""Per-frame hull initialization and nearest-neighbor motion estimates."""
-
 import json
 import math
 from pathlib import Path
@@ -11,9 +9,7 @@ from torch.nn import functional as F
 
 from .gaussian import C0, Gaussians, covariance4
 
-
 class InitialPoints:
-    """Ordered initialization clouds and the inputs that produced them."""
 
     def __init__(self, path):
         self.path = Path(path)
@@ -24,7 +20,6 @@ class InitialPoints:
         if xyz.dtype != np.float32 or xyz.ndim != 2 or xyz.shape[1] != 3 or len(xyz) < 4 or not np.isfinite(xyz).all():
             raise ValueError(f"Invalid initialization cloud: {frame}")
         return xyz, np.ones_like(xyz)
-
 
 def decompose4(covariance):
     _, singular, vh = torch.linalg.svd(covariance)
@@ -44,9 +39,8 @@ def decompose4(covariance):
     right = F.normalize(torch.stack((p, q, u, v), -1), dim=-1)
     return scales, left, right
 
-
 def nearest_indices(query, reference):
-    """Exact KD-tree nearest neighbors with first-index tie breaking in float32."""
+
     tree = cKDTree(reference)
     distances, indices = tree.query(query, k=2, workers=-1)
     selected = indices[:, 0].copy()
@@ -56,7 +50,6 @@ def nearest_indices(query, reference):
         squared = ((reference[candidates] - query[i]) ** 2).sum(-1, dtype=np.float32)
         selected[i] = candidates[squared.argmin()]
     return selected
-
 
 @torch.no_grad()
 def initialize_frame(
@@ -75,8 +68,7 @@ def initialize_frame(
     space_scale,
 ):
     xyz = np.asarray(xyz, np.float32) / space_scale
-    # The CUDA initializer uses the mean squared distance to the nearest three
-    # other points. A KD tree avoids a quadratic distance matrix.
+
     distances = cKDTree(xyz).query(xyz, k=4, workers=-1)[0][:, 1:]
     dist = np.sqrt(np.maximum((distances**2).mean(-1), 1e-7)).astype(np.float32)
     dist = np.minimum(dist, dist.mean() * 5) * initial_scale
@@ -116,7 +108,6 @@ def initialize_frame(
         sh=torch.zeros((len(xyz), (sh_degree + 1) ** 2 - 1, 3), device=device),
     )
     return data
-
 
 @torch.no_grad()
 def initialize(

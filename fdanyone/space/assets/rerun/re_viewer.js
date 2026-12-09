@@ -1,4 +1,3 @@
-
 export default function(frame_scheduler) {
 const exports = { __proto__: null };
 
@@ -18,9 +17,7 @@ const exports = { __proto__: null };
             const ptr = this.__destroy_into_raw();
             wasm.__wbg_intounderlyingbytesource_free(ptr, 0);
         }
-        /**
-         * @returns {number}
-         */
+
         get autoAllocateChunkSize() {
             const ret = wasm.intounderlyingbytesource_autoAllocateChunkSize(this.__wbg_ptr);
             return ret >>> 0;
@@ -29,23 +26,16 @@ const exports = { __proto__: null };
             const ptr = this.__destroy_into_raw();
             wasm.intounderlyingbytesource_cancel(ptr);
         }
-        /**
-         * @param {ReadableByteStreamController} controller
-         * @returns {Promise<any>}
-         */
+
         pull(controller) {
             const ret = wasm.intounderlyingbytesource_pull(this.__wbg_ptr, controller);
             return ret;
         }
-        /**
-         * @param {ReadableByteStreamController} controller
-         */
+
         start(controller) {
             wasm.intounderlyingbytesource_start(this.__wbg_ptr, controller);
         }
-        /**
-         * @returns {ReadableStreamType}
-         */
+
         get type() {
             const ret = wasm.intounderlyingbytesource_type(this.__wbg_ptr);
             return __wbindgen_enum_ReadableStreamType[ret];
@@ -65,27 +55,19 @@ const exports = { __proto__: null };
             const ptr = this.__destroy_into_raw();
             wasm.__wbg_intounderlyingsink_free(ptr, 0);
         }
-        /**
-         * @param {any} reason
-         * @returns {Promise<any>}
-         */
+
         abort(reason) {
             const ptr = this.__destroy_into_raw();
             const ret = wasm.intounderlyingsink_abort(ptr, reason);
             return ret;
         }
-        /**
-         * @returns {Promise<any>}
-         */
+
         close() {
             const ptr = this.__destroy_into_raw();
             const ret = wasm.intounderlyingsink_close(ptr);
             return ret;
         }
-        /**
-         * @param {any} chunk
-         * @returns {Promise<any>}
-         */
+
         write(chunk) {
             const ret = wasm.intounderlyingsink_write(this.__wbg_ptr, chunk);
             return ret;
@@ -109,10 +91,7 @@ const exports = { __proto__: null };
             const ptr = this.__destroy_into_raw();
             wasm.intounderlyingsource_cancel(ptr);
         }
-        /**
-         * @param {ReadableStreamDefaultController} controller
-         * @returns {Promise<any>}
-         */
+
         pull(controller) {
             const ret = wasm.intounderlyingsource_pull(this.__wbg_ptr, controller);
             return ret;
@@ -132,25 +111,13 @@ const exports = { __proto__: null };
             const ptr = this.__destroy_into_raw();
             wasm.__wbg_webhandle_free(ptr, 0);
         }
-        /**
-         * Add a new receiver streaming data from the given url.
-         *
-         * Websocket streams are always opened in `Following` mode.
-         *
-         * It is an error to open a channel twice with the same id.
-         * @param {string} url
-         */
+
         add_receiver(url) {
             const ptr0 = passStringToWasm0(url, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
             const len0 = WASM_VECTOR_LEN;
             wasm.webhandle_add_receiver(this.__wbg_ptr, ptr0, len0);
         }
-        /**
-         * Close an existing channel for streaming data.
-         *
-         * No-op if the channel is already closed.
-         * @param {string} id
-         */
+
         close_channel(id) {
             const ptr0 = passStringToWasm0(id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
             const len0 = WASM_VECTOR_LEN;
@@ -159,9 +126,7 @@ const exports = { __proto__: null };
         destroy() {
             wasm.webhandle_destroy(this.__wbg_ptr);
         }
-        /**
-         * @returns {string | undefined}
-         */
+
         get_active_recording_id() {
             const ret = wasm.webhandle_get_active_recording_id(this.__wbg_ptr);
             let v1;
@@ -171,10 +136,7 @@ const exports = { __proto__: null };
             }
             return v1;
         }
-        /**
-         * @param {string} recording_id
-         * @returns {string | undefined}
-         */
+
         get_active_timeline(recording_id) {
             const ptr0 = passStringToWasm0(recording_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
             const len0 = WASM_VECTOR_LEN;
@@ -186,21 +148,14 @@ const exports = { __proto__: null };
             }
             return v2;
         }
-        /**
-         * @param {string} recording_id
-         * @returns {boolean | undefined}
-         */
+
         get_playing(recording_id) {
             const ptr0 = passStringToWasm0(recording_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
             const len0 = WASM_VECTOR_LEN;
             const ret = wasm.webhandle_get_playing(this.__wbg_ptr, ptr0, len0);
             return ret === 0xFFFFFF ? undefined : ret !== 0;
         }
-        /**
-         * @param {string} recording_id
-         * @param {string} timeline_name
-         * @returns {number | undefined}
-         */
+
         get_time_for_timeline(recording_id, timeline_name) {
             const ptr0 = passStringToWasm0(recording_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
             const len0 = WASM_VECTOR_LEN;
@@ -209,11 +164,7 @@ const exports = { __proto__: null };
             const ret = wasm.webhandle_get_time_for_timeline(this.__wbg_ptr, ptr0, len0, ptr1, len1);
             return ret[0] === 0 ? undefined : ret[1];
         }
-        /**
-         * @param {string} recording_id
-         * @param {string} timeline_name
-         * @returns {any}
-         */
+
         get_timeline_time_range(recording_id, timeline_name) {
             const ptr0 = passStringToWasm0(recording_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
             const len0 = WASM_VECTOR_LEN;
@@ -222,27 +173,19 @@ const exports = { __proto__: null };
             const ret = wasm.webhandle_get_timeline_time_range(this.__wbg_ptr, ptr0, len0, ptr1, len1);
             return ret;
         }
-        /**
-         * @returns {boolean}
-         */
+
         has_panicked() {
             const ret = wasm.webhandle_has_panicked(this.__wbg_ptr);
             return ret !== 0;
         }
-        /**
-         * Handle an encoded `egui_inspection` request.
-         * @param {Uint8Array} request_bytes
-         * @returns {Promise<Uint8Array>}
-         */
+
         inspect(request_bytes) {
             const ptr0 = passArray8ToWasm0(request_bytes, wasm.__wbindgen_malloc);
             const len0 = WASM_VECTOR_LEN;
             const ret = wasm.webhandle_inspect(this.__wbg_ptr, ptr0, len0);
             return ret;
         }
-        /**
-         * @param {any} app_options
-         */
+
         constructor(app_options) {
             const ret = wasm.webhandle_new(app_options);
             if (ret[2]) {
@@ -252,13 +195,7 @@ const exports = { __proto__: null };
             WebHandleFinalization.register(this, this.__wbg_ptr, this);
             return this;
         }
-        /**
-         * Open a new channel for streaming data.
-         *
-         * It is an error to open a channel twice with the same id.
-         * @param {string} id
-         * @param {string} channel_name
-         */
+
         open_channel(id, channel_name) {
             const ptr0 = passStringToWasm0(id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
             const len0 = WASM_VECTOR_LEN;
@@ -266,10 +203,7 @@ const exports = { __proto__: null };
             const len1 = WASM_VECTOR_LEN;
             wasm.webhandle_open_channel(this.__wbg_ptr, ptr0, len0, ptr1, len1);
         }
-        /**
-         * @param {string} panel
-         * @param {string | null} [state]
-         */
+
         override_panel_state(panel, state) {
             const ptr0 = passStringToWasm0(panel, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
             const len0 = WASM_VECTOR_LEN;
@@ -280,9 +214,7 @@ const exports = { __proto__: null };
                 throw takeFromExternrefTable0(ret[0]);
             }
         }
-        /**
-         * @returns {string | undefined}
-         */
+
         panic_callstack() {
             const ret = wasm.webhandle_panic_callstack(this.__wbg_ptr);
             let v1;
@@ -292,9 +224,7 @@ const exports = { __proto__: null };
             }
             return v1;
         }
-        /**
-         * @returns {string | undefined}
-         */
+
         panic_message() {
             const ret = wasm.webhandle_panic_message(this.__wbg_ptr);
             let v1;
@@ -304,18 +234,13 @@ const exports = { __proto__: null };
             }
             return v1;
         }
-        /**
-         * @param {string} url
-         */
+
         remove_receiver(url) {
             const ptr0 = passStringToWasm0(url, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
             const len0 = WASM_VECTOR_LEN;
             wasm.webhandle_remove_receiver(this.__wbg_ptr, ptr0, len0);
         }
-        /**
-         * Encode the active blueprint as RRD data.
-         * @returns {Uint8Array}
-         */
+
         save_blueprint() {
             const ret = wasm.webhandle_save_blueprint(this.__wbg_ptr);
             if (ret[3]) {
@@ -325,10 +250,7 @@ const exports = { __proto__: null };
             wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
             return v1;
         }
-        /**
-         * Encode the active recording as RRD data.
-         * @returns {Uint8Array}
-         */
+
         save_recording() {
             const ret = wasm.webhandle_save_recording(this.__wbg_ptr);
             if (ret[3]) {
@@ -338,11 +260,7 @@ const exports = { __proto__: null };
             wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
             return v1;
         }
-        /**
-         * Add an rrd to the viewer directly from a byte array.
-         * @param {string} id
-         * @param {Uint8Array} data
-         */
+
         send_rrd_to_channel(id, data) {
             const ptr0 = passStringToWasm0(id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
             const len0 = WASM_VECTOR_LEN;
@@ -350,10 +268,7 @@ const exports = { __proto__: null };
             const len1 = WASM_VECTOR_LEN;
             wasm.webhandle_send_rrd_to_channel(this.__wbg_ptr, ptr0, len0, ptr1, len1);
         }
-        /**
-         * @param {string} id
-         * @param {Uint8Array} data
-         */
+
         send_table_to_channel(id, data) {
             const ptr0 = passStringToWasm0(id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
             const len0 = WASM_VECTOR_LEN;
@@ -361,21 +276,13 @@ const exports = { __proto__: null };
             const len1 = WASM_VECTOR_LEN;
             wasm.webhandle_send_table_to_channel(this.__wbg_ptr, ptr0, len0, ptr1, len1);
         }
-        /**
-         * @param {string} recording_id
-         */
+
         set_active_recording_id(recording_id) {
             const ptr0 = passStringToWasm0(recording_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
             const len0 = WASM_VECTOR_LEN;
             wasm.webhandle_set_active_recording_id(this.__wbg_ptr, ptr0, len0);
         }
-        /**
-         * Set the active timeline.
-         *
-         * This does nothing if the timeline can't be found.
-         * @param {string} recording_id
-         * @param {string} timeline_name
-         */
+
         set_active_timeline(recording_id, timeline_name) {
             const ptr0 = passStringToWasm0(recording_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
             const len0 = WASM_VECTOR_LEN;
@@ -383,10 +290,7 @@ const exports = { __proto__: null };
             const len1 = WASM_VECTOR_LEN;
             wasm.webhandle_set_active_timeline(this.__wbg_ptr, ptr0, len0, ptr1, len1);
         }
-        /**
-         * @param {string} access_token
-         * @param {string} email
-         */
+
         set_credentials(access_token, email) {
             const ptr0 = passStringToWasm0(access_token, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
             const len0 = WASM_VECTOR_LEN;
@@ -394,20 +298,13 @@ const exports = { __proto__: null };
             const len1 = WASM_VECTOR_LEN;
             wasm.webhandle_set_credentials(this.__wbg_ptr, ptr0, len0, ptr1, len1);
         }
-        /**
-         * @param {string} recording_id
-         * @param {boolean} value
-         */
+
         set_playing(recording_id, value) {
             const ptr0 = passStringToWasm0(recording_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
             const len0 = WASM_VECTOR_LEN;
             wasm.webhandle_set_playing(this.__wbg_ptr, ptr0, len0, value);
         }
-        /**
-         * @param {string} recording_id
-         * @param {string} timeline_name
-         * @param {number} time
-         */
+
         set_time_for_timeline(recording_id, timeline_name, time) {
             const ptr0 = passStringToWasm0(recording_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
             const len0 = WASM_VECTOR_LEN;
@@ -415,17 +312,12 @@ const exports = { __proto__: null };
             const len1 = WASM_VECTOR_LEN;
             wasm.webhandle_set_time_for_timeline(this.__wbg_ptr, ptr0, len0, ptr1, len1, time);
         }
-        /**
-         * @param {any} canvas
-         * @returns {Promise<void>}
-         */
+
         start(canvas) {
             const ret = wasm.webhandle_start(this.__wbg_ptr, canvas);
             return ret;
         }
-        /**
-         * @param {boolean | null} [value]
-         */
+
         toggle_panel_overrides(value) {
             wasm.webhandle_toggle_panel_overrides(this.__wbg_ptr, isLikeNone(value) ? 0xFFFFFF : value ? 1 : 0);
         }
@@ -4003,139 +3895,139 @@ const exports = { __proto__: null };
                 return ret;
             },
             __wbindgen_cast_0000000000000001: function(arg0, arg1) {
-                // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 30866, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+
                 const ret = makeMutClosure(arg0, arg1, wasm_bindgen__convert__closures_____invoke__h764f62e2e9f0b28a);
                 return ret;
             },
             __wbindgen_cast_0000000000000002: function(arg0, arg1) {
-                // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 35570, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+
                 const ret = makeMutClosure(arg0, arg1, wasm_bindgen__convert__closures_____invoke__hf5ab2b0e699d4375);
                 return ret;
             },
             __wbindgen_cast_0000000000000003: function(arg0, arg1) {
-                // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("Array<any>")], shim_idx: 25362, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+
                 const ret = makeMutClosure(arg0, arg1, wasm_bindgen__convert__closures_____invoke__h1b8e70bf81932a72);
                 return ret;
             },
             __wbindgen_cast_0000000000000004: function(arg0, arg1) {
-                // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("Error")], shim_idx: 28853, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+
                 const ret = makeMutClosure(arg0, arg1, wasm_bindgen__convert__closures_____invoke__h04afcae3e0839798);
                 return ret;
             },
             __wbindgen_cast_0000000000000005: function(arg0, arg1) {
-                // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("Event")], shim_idx: 25362, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+
                 const ret = makeMutClosure(arg0, arg1, wasm_bindgen__convert__closures_____invoke__h1b8e70bf81932a72_4);
                 return ret;
             },
             __wbindgen_cast_0000000000000006: function(arg0, arg1) {
-                // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("GPUDevice")], shim_idx: 25601, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+
                 const ret = makeMutClosure(arg0, arg1, wasm_bindgen__convert__closures_____invoke__h52e74acfe7eba3a3);
                 return ret;
             },
             __wbindgen_cast_0000000000000007: function(arg0, arg1) {
-                // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("GPUUncapturedErrorEvent")], shim_idx: 25602, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+
                 const ret = makeMutClosure(arg0, arg1, wasm_bindgen__convert__closures_____invoke__h991044b12b207aeb);
                 return ret;
             },
             __wbindgen_cast_0000000000000008: function(arg0, arg1) {
-                // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("PopStateEvent")], shim_idx: 8, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+
                 const ret = makeMutClosure(arg0, arg1, wasm_bindgen__convert__closures_____invoke__h5a4a279089dfc290);
                 return ret;
             },
             __wbindgen_cast_0000000000000009: function(arg0, arg1) {
-                // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("StorageEvent")], shim_idx: 4680, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+
                 const ret = makeMutClosure(arg0, arg1, wasm_bindgen__convert__closures_____invoke__ha617783b6c8d7033);
                 return ret;
             },
             __wbindgen_cast_000000000000000a: function(arg0, arg1) {
-                // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("VideoFrame")], shim_idx: 28853, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+
                 const ret = makeMutClosure(arg0, arg1, wasm_bindgen__convert__closures_____invoke__h04afcae3e0839798_9);
                 return ret;
             },
             __wbindgen_cast_000000000000000b: function(arg0, arg1) {
-                // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("any")], shim_idx: 25601, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+
                 const ret = makeMutClosure(arg0, arg1, wasm_bindgen__convert__closures_____invoke__h52e74acfe7eba3a3_10);
                 return ret;
             },
             __wbindgen_cast_000000000000000c: function(arg0, arg1) {
-                // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("undefined")], shim_idx: 25601, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+
                 const ret = makeMutClosure(arg0, arg1, wasm_bindgen__convert__closures_____invoke__h52e74acfe7eba3a3_11);
                 return ret;
             },
             __wbindgen_cast_000000000000000d: function(arg0, arg1) {
-                // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("undefined")], shim_idx: 28852, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+
                 const ret = makeMutClosure(arg0, arg1, wasm_bindgen__convert__closures_____invoke__hb3308f9470298f68);
                 return ret;
             },
             __wbindgen_cast_000000000000000e: function(arg0, arg1) {
-                // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [], shim_idx: 2104, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+
                 const ret = makeMutClosure(arg0, arg1, wasm_bindgen__convert__closures_____invoke__ha5a90c0ae8ed2257);
                 return ret;
             },
             __wbindgen_cast_000000000000000f: function(arg0, arg1) {
-                // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [], shim_idx: 25363, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+
                 const ret = makeMutClosure(arg0, arg1, wasm_bindgen__convert__closures_____invoke__h5532da4c0e334d68);
                 return ret;
             },
             __wbindgen_cast_0000000000000010: function(arg0, arg1) {
-                // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [], shim_idx: 29477, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+
                 const ret = makeMutClosure(arg0, arg1, wasm_bindgen__convert__closures_____invoke__h5906433b3b84f0a2);
                 return ret;
             },
             __wbindgen_cast_0000000000000011: function(arg0, arg1) {
-                // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [], shim_idx: 7596, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+
                 const ret = makeMutClosure(arg0, arg1, wasm_bindgen__convert__closures_____invoke__h10a72af867dc4fc9);
                 return ret;
             },
             __wbindgen_cast_0000000000000012: function(arg0) {
-                // Cast intrinsic for `F64 -> Externref`.
+
                 const ret = arg0;
                 return ret;
             },
             __wbindgen_cast_0000000000000013: function(arg0, arg1) {
-                // Cast intrinsic for `Ref(Slice(F32)) -> NamedExternref("Float32Array")`.
+
                 const ret = getArrayF32FromWasm0(arg0, arg1);
                 return ret;
             },
             __wbindgen_cast_0000000000000014: function(arg0, arg1) {
-                // Cast intrinsic for `Ref(Slice(I16)) -> NamedExternref("Int16Array")`.
+
                 const ret = getArrayI16FromWasm0(arg0, arg1);
                 return ret;
             },
             __wbindgen_cast_0000000000000015: function(arg0, arg1) {
-                // Cast intrinsic for `Ref(Slice(I32)) -> NamedExternref("Int32Array")`.
+
                 const ret = getArrayI32FromWasm0(arg0, arg1);
                 return ret;
             },
             __wbindgen_cast_0000000000000016: function(arg0, arg1) {
-                // Cast intrinsic for `Ref(Slice(I8)) -> NamedExternref("Int8Array")`.
+
                 const ret = getArrayI8FromWasm0(arg0, arg1);
                 return ret;
             },
             __wbindgen_cast_0000000000000017: function(arg0, arg1) {
-                // Cast intrinsic for `Ref(Slice(U16)) -> NamedExternref("Uint16Array")`.
+
                 const ret = getArrayU16FromWasm0(arg0, arg1);
                 return ret;
             },
             __wbindgen_cast_0000000000000018: function(arg0, arg1) {
-                // Cast intrinsic for `Ref(Slice(U32)) -> NamedExternref("Uint32Array")`.
+
                 const ret = getArrayU32FromWasm0(arg0, arg1);
                 return ret;
             },
             __wbindgen_cast_0000000000000019: function(arg0, arg1) {
-                // Cast intrinsic for `Ref(Slice(U8)) -> NamedExternref("Uint8Array")`.
+
                 const ret = getArrayU8FromWasm0(arg0, arg1);
                 return ret;
             },
             __wbindgen_cast_000000000000001a: function(arg0, arg1) {
-                // Cast intrinsic for `Ref(String) -> Externref`.
+
                 const ret = getStringFromWasm0(arg0, arg1);
                 return ret;
             },
             __wbindgen_cast_000000000000001b: function(arg0, arg1) {
                 var v0 = getArrayU8FromWasm0(arg0, arg1).slice();
                 wasm.__wbindgen_free(arg0, arg1 * 1, 1);
-                // Cast intrinsic for `Vector(U8) -> Externref`.
+
                 const ret = v0;
                 return ret;
             },
@@ -4248,114 +4140,77 @@ const exports = { __proto__: null };
         wasm.wasm_bindgen__convert__closures_____invoke__h10b6862cecdf1332(arg0, arg1, arg2, arg3);
     }
 
-
     const __wbindgen_enum_CodecState = ["unconfigured", "configured", "closed"];
-
 
     const __wbindgen_enum_EncodedVideoChunkType = ["key", "delta"];
 
-
     const __wbindgen_enum_GpuAddressMode = ["clamp-to-edge", "repeat", "mirror-repeat"];
-
 
     const __wbindgen_enum_GpuAutoLayoutMode = ["auto"];
 
-
     const __wbindgen_enum_GpuBlendFactor = ["zero", "one", "src", "one-minus-src", "src-alpha", "one-minus-src-alpha", "dst", "one-minus-dst", "dst-alpha", "one-minus-dst-alpha", "src-alpha-saturated", "constant", "one-minus-constant", "src1", "one-minus-src1", "src1-alpha", "one-minus-src1-alpha"];
-
 
     const __wbindgen_enum_GpuBlendOperation = ["add", "subtract", "reverse-subtract", "min", "max"];
 
-
     const __wbindgen_enum_GpuBufferBindingType = ["uniform", "storage", "read-only-storage"];
-
 
     const __wbindgen_enum_GpuCanvasAlphaMode = ["opaque", "premultiplied"];
 
-
     const __wbindgen_enum_GpuCanvasToneMappingMode = ["standard", "extended"];
-
 
     const __wbindgen_enum_GpuCompareFunction = ["never", "less", "equal", "less-equal", "greater", "not-equal", "greater-equal", "always"];
 
-
     const __wbindgen_enum_GpuCullMode = ["none", "front", "back"];
-
 
     const __wbindgen_enum_GpuFilterMode = ["nearest", "linear"];
 
-
     const __wbindgen_enum_GpuFrontFace = ["ccw", "cw"];
-
 
     const __wbindgen_enum_GpuIndexFormat = ["uint16", "uint32"];
 
-
     const __wbindgen_enum_GpuLoadOp = ["load", "clear"];
-
 
     const __wbindgen_enum_GpuMipmapFilterMode = ["nearest", "linear"];
 
-
     const __wbindgen_enum_GpuPowerPreference = ["low-power", "high-performance"];
-
 
     const __wbindgen_enum_GpuPrimitiveTopology = ["point-list", "line-list", "line-strip", "triangle-list", "triangle-strip"];
 
-
     const __wbindgen_enum_GpuSamplerBindingType = ["filtering", "non-filtering", "comparison"];
-
 
     const __wbindgen_enum_GpuStencilOperation = ["keep", "zero", "replace", "invert", "increment-clamp", "decrement-clamp", "increment-wrap", "decrement-wrap"];
 
-
     const __wbindgen_enum_GpuStorageTextureAccess = ["write-only", "read-only", "read-write"];
-
 
     const __wbindgen_enum_GpuStoreOp = ["store", "discard"];
 
-
     const __wbindgen_enum_GpuTextureAspect = ["all", "stencil-only", "depth-only"];
-
 
     const __wbindgen_enum_GpuTextureDimension = ["1d", "2d", "3d"];
 
-
     const __wbindgen_enum_GpuTextureFormat = ["r8unorm", "r8snorm", "r8uint", "r8sint", "r16unorm", "r16snorm", "r16uint", "r16sint", "r16float", "rg8unorm", "rg8snorm", "rg8uint", "rg8sint", "r32uint", "r32sint", "r32float", "rg16unorm", "rg16snorm", "rg16uint", "rg16sint", "rg16float", "rgba8unorm", "rgba8unorm-srgb", "rgba8snorm", "rgba8uint", "rgba8sint", "bgra8unorm", "bgra8unorm-srgb", "rgb9e5ufloat", "rgb10a2uint", "rgb10a2unorm", "rg11b10ufloat", "rg32uint", "rg32sint", "rg32float", "rgba16unorm", "rgba16snorm", "rgba16uint", "rgba16sint", "rgba16float", "rgba32uint", "rgba32sint", "rgba32float", "stencil8", "depth16unorm", "depth24plus", "depth24plus-stencil8", "depth32float", "depth32float-stencil8", "bc1-rgba-unorm", "bc1-rgba-unorm-srgb", "bc2-rgba-unorm", "bc2-rgba-unorm-srgb", "bc3-rgba-unorm", "bc3-rgba-unorm-srgb", "bc4-r-unorm", "bc4-r-snorm", "bc5-rg-unorm", "bc5-rg-snorm", "bc6h-rgb-ufloat", "bc6h-rgb-float", "bc7-rgba-unorm", "bc7-rgba-unorm-srgb", "etc2-rgb8unorm", "etc2-rgb8unorm-srgb", "etc2-rgb8a1unorm", "etc2-rgb8a1unorm-srgb", "etc2-rgba8unorm", "etc2-rgba8unorm-srgb", "eac-r11unorm", "eac-r11snorm", "eac-rg11unorm", "eac-rg11snorm", "astc-4x4-unorm", "astc-4x4-unorm-srgb", "astc-5x4-unorm", "astc-5x4-unorm-srgb", "astc-5x5-unorm", "astc-5x5-unorm-srgb", "astc-6x5-unorm", "astc-6x5-unorm-srgb", "astc-6x6-unorm", "astc-6x6-unorm-srgb", "astc-8x5-unorm", "astc-8x5-unorm-srgb", "astc-8x6-unorm", "astc-8x6-unorm-srgb", "astc-8x8-unorm", "astc-8x8-unorm-srgb", "astc-10x5-unorm", "astc-10x5-unorm-srgb", "astc-10x6-unorm", "astc-10x6-unorm-srgb", "astc-10x8-unorm", "astc-10x8-unorm-srgb", "astc-10x10-unorm", "astc-10x10-unorm-srgb", "astc-12x10-unorm", "astc-12x10-unorm-srgb", "astc-12x12-unorm", "astc-12x12-unorm-srgb"];
-
 
     const __wbindgen_enum_GpuTextureSampleType = ["float", "unfilterable-float", "depth", "sint", "uint"];
 
-
     const __wbindgen_enum_GpuTextureViewDimension = ["1d", "2d", "2d-array", "cube", "cube-array", "3d"];
-
 
     const __wbindgen_enum_GpuVertexFormat = ["uint8", "uint8x2", "uint8x4", "sint8", "sint8x2", "sint8x4", "unorm8", "unorm8x2", "unorm8x4", "snorm8", "snorm8x2", "snorm8x4", "uint16", "uint16x2", "uint16x4", "sint16", "sint16x2", "sint16x4", "unorm16", "unorm16x2", "unorm16x4", "snorm16", "snorm16x2", "snorm16x4", "float16", "float16x2", "float16x4", "float32", "float32x2", "float32x3", "float32x4", "uint32", "uint32x2", "uint32x3", "uint32x4", "sint32", "sint32x2", "sint32x3", "sint32x4", "unorm10-10-10-2", "unorm8x4-bgra"];
 
-
     const __wbindgen_enum_GpuVertexStepMode = ["vertex", "instance"];
-
 
     const __wbindgen_enum_HardwareAcceleration = ["no-preference", "prefer-hardware", "prefer-software"];
 
-
     const __wbindgen_enum_ReadableStreamType = ["bytes"];
-
 
     const __wbindgen_enum_ReferrerPolicy = ["", "no-referrer", "no-referrer-when-downgrade", "origin", "origin-when-cross-origin", "unsafe-url", "same-origin", "strict-origin", "strict-origin-when-cross-origin"];
 
-
     const __wbindgen_enum_RequestCache = ["default", "no-store", "reload", "no-cache", "force-cache", "only-if-cached"];
-
 
     const __wbindgen_enum_RequestCredentials = ["omit", "same-origin", "include"];
 
-
     const __wbindgen_enum_RequestMode = ["same-origin", "no-cors", "cors", "navigate"];
 
-
     const __wbindgen_enum_RequestRedirect = ["follow", "error", "manual"];
-
 
     const __wbindgen_enum_ResizeObserverBoxOptions = ["border-box", "content-box", "device-pixel-content-box"];
     const IntoUnderlyingByteSourceFinalization = (typeof FinalizationRegistry === 'undefined')
@@ -4384,7 +4239,7 @@ const exports = { __proto__: null };
     });
 
     function debugString(val) {
-        // primitive types
+
         const type = typeof val;
         if (type == 'number' || type == 'boolean' || val == null) {
             return  `${val}`;
@@ -4408,7 +4263,7 @@ const exports = { __proto__: null };
                 return 'Function';
             }
         }
-        // objects
+
         if (Array.isArray(val)) {
             const length = val.length;
             let debug = '[';
@@ -4421,30 +4276,28 @@ const exports = { __proto__: null };
             debug += ']';
             return debug;
         }
-        // Test for built-in
+
         const builtInMatches = /\[object ([^\]]+)\]/.exec(toString.call(val));
         let className;
         if (builtInMatches && builtInMatches.length > 1) {
             className = builtInMatches[1];
         } else {
-            // Failed to match the standard '[object ClassName]'
+
             return toString.call(val);
         }
         if (className == 'Object') {
-            // we're a user defined class or Object
-            // JSON.stringify avoids problems with cycles, and is generally much
-            // easier than looping through ownProperties of `val`.
+
             try {
                 return 'Object(' + JSON.stringify(val) + ')';
             } catch (_) {
                 return 'Object';
             }
         }
-        // errors
+
         if (val instanceof Error) {
             return `${val.name}: ${val.message}\n${val.stack}`;
         }
-        // TODO we could test for more things here, like `Set`s and `Map`s.
+
         return className;
     }
 
@@ -4735,7 +4588,6 @@ const exports = { __proto__: null };
     function initSync(module) {
         if (wasm !== undefined) return wasm;
 
-
         if (module !== undefined) {
             if (Object.getPrototypeOf(module) === Object.prototype) {
                 ({module} = module)
@@ -4755,7 +4607,6 @@ const exports = { __proto__: null };
     async function __wbg_init(module_or_path) {
         if (wasm !== undefined) return wasm;
 
-
         if (module_or_path !== undefined) {
             if (Object.getPrototypeOf(module_or_path) === Object.prototype) {
                 ({module_or_path} = module_or_path)
@@ -4763,7 +4614,6 @@ const exports = { __proto__: null };
                 console.warn('using deprecated parameters for the initialization function; pass a single object instead')
             }
         }
-
 
         const imports = __wbg_get_imports();
 
@@ -4775,9 +4625,6 @@ const exports = { __proto__: null };
 
         return __wbg_finalize_init(instance, module);
     }
-
-
-
 
 function deinit() {
   __wbg_init.__wbindgen_wasm_module = null;

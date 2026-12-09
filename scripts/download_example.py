@@ -1,10 +1,7 @@
-"""Download the bundled 4DAnyone example clips."""
-
 from __future__ import annotations
 
 import sys
 from pathlib import Path
-
 
 def main() -> None:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -19,7 +16,6 @@ def main() -> None:
         message = " ".join(line.strip() for line in str(exc).splitlines())
         print(f"error: {message}", file=sys.stderr)
         raise SystemExit(1) from None
-
 
 if __name__ == "__main__":
     main()

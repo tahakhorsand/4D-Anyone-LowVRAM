@@ -1,10 +1,6 @@
-"""Validate public Fire command arguments before invoking application code."""
-
 import inspect
 
-
 def check_arguments(function, args):
-    """Reject unused CLI tokens before Fire can start work."""
 
     def is_flag(arg):
         return arg.startswith("--") or (arg.startswith("-") and arg[1:2].isalpha())

@@ -1,5 +1,3 @@
-"""Local leases and process startup for viewers sharing one public port (Linux)."""
-
 import contextlib
 import errno
 import json
@@ -24,19 +22,17 @@ WS_OPTIONS = dict(
     ws_per_message_deflate=False,
 )
 
-
 def validate_label(label):
     if not isinstance(label, str) or (label and not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,31}", label)):
         raise ConfigurationError("label must be empty or 1–32 lowercase letters, digits, hyphens or underscores")
     return label
-
 
 def runtime_directory():
     if sys.platform != "linux":
         raise ConfigurationError("Shared-port viewers require Linux")
     base = Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp")
     path = base / f"4danyone-viewer-{os.getuid()}"
-    # Leave room for the longest generated socket filename and its NUL terminator.
+
     if len(os.fsencode(path)) + 40 >= 108:
         path = Path("/tmp") / f"4danyone-viewer-{os.getuid()}"
     path.mkdir(mode=0o700, exist_ok=True)
@@ -46,7 +42,6 @@ def runtime_directory():
             f"Viewer runtime directory must be owned by you, private (0700), and not a symlink: {path}"
         )
     return path
-
 
 def endpoint(host, port):
     if not isinstance(host, str) or not host:
@@ -60,11 +55,9 @@ def endpoint(host, port):
     family, _, _, _, address = addresses[0]
     return family, address
 
-
 def url(host, port, label):
     host = "127.0.0.1" if host == "0.0.0.0" else "::1" if host == "::" else host
     return f"http://{'[' + host + ']' if ':' in host else host}:{port}/{label}/"
-
 
 def receive(sock):
     data = bytearray()
@@ -77,7 +70,6 @@ def receive(sock):
         data.extend(chunk)
     raise ConfigurationError("Invalid viewer gateway response")
 
-
 def connect(path):
     sock = socket.socket(socket.AF_UNIX)
     try:
@@ -87,7 +79,6 @@ def connect(path):
     except BaseException:
         sock.close()
         raise
-
 
 def start_gateway(directory, host, port, family, address):
     listener = socket.socket(family)
@@ -116,16 +107,15 @@ def start_gateway(directory, host, port, family, address):
     finally:
         listener.close()
 
-
 def register(host, port, label, *, title=None):
-    """Reserve a label before importing a renderer or loading its checkpoint."""
+
     validate_label(label)
     family, address = endpoint(host, port)
     directory = runtime_directory()
     import fcntl
 
     control = directory / f"control-{port}.sock"
-    # Serialize startup across CLI invocations. No GPU or HTTP work happens under this lock.
+
     with (directory / f"start-{port}.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         deadline = time.monotonic() + 15
@@ -167,7 +157,7 @@ def register(host, port, label, *, title=None):
                     lease, sock = sock, None
                     return lease, result
             except (ConnectionError, TimeoutError):
-                # Idle shutdown can race with connect, accept, or the registration reply.
+
                 restarting = True
             finally:
                 if sock is not None:
@@ -177,7 +167,6 @@ def register(host, port, label, *, title=None):
             process.terminate()
             process.wait(timeout=5)
         raise ConfigurationError(f"Viewer gateway did not become ready; see {directory / f'gateway-{port}.log'}")
-
 
 async def run_worker(app, sock, registration, host, port):
     import asyncio
@@ -217,7 +206,6 @@ async def run_worker(app, sock, registration, host, port):
         with contextlib.suppress(FileNotFoundError):
             path.unlink()
 
-
 def view(
     model,
     *,
@@ -230,24 +218,48 @@ def view(
     height=None,
     max_fps=30,
     ground_grid=True,
+    watch=False,
 ):
-    """View an NPZ at /<label>/. Empty label generates a random name.
-
-    Repeated commands share the port; Ctrl+C removes only this command's scene.
-    Relative model paths use the code repository root.
-    """
     import asyncio
 
     model = (Path(__file__).resolve().parents[3] / Path(model).expanduser()).resolve()
     if not model.is_file():
         raise ConfigurationError(f"Checkpoint not found: {model}")
     title = title or (model.parent.parent.name if model.parent.name == "checkpoints" else model.stem)
+    if sys.platform != "linux":
+        import uvicorn
+        from .server import create_app
+
+        endpoint(host, port)
+        app = create_app(
+            model,
+            device=device,
+            title=title,
+            width=width,
+            height=height,
+            max_fps=max_fps,
+            ground_grid=ground_grid,
+            watch=bool(watch),
+        )
+        display_host = "127.0.0.1" if host == "0.0.0.0" else "::1" if host == "::" else host
+        formatted_host = f"[{display_host}]" if ":" in display_host else display_host
+        print(f"Viewing http://{formatted_host}:{port}/ (Ctrl+C stops the viewer)", flush=True)
+        with contextlib.suppress(KeyboardInterrupt):
+            uvicorn.run(app, host=host, port=port, log_level="warning", **WS_OPTIONS)
+        return
     sock, registration = register(host, port, label, title=title)
     try:
         from .server import create_app
 
         app = create_app(
-            model, device=device, title=title, width=width, height=height, max_fps=max_fps, ground_grid=ground_grid
+            model,
+            device=device,
+            title=title,
+            width=width,
+            height=height,
+            max_fps=max_fps,
+            ground_grid=ground_grid,
+            watch=bool(watch),
         )
         with contextlib.suppress(KeyboardInterrupt):
             asyncio.run(run_worker(app, sock, registration, host, port))

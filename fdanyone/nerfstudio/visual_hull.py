@@ -1,5 +1,3 @@
-"""Visual-hull carving and sparse PLY serialization."""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -11,14 +9,10 @@ from fdanyone.nerfstudio.cameras import camera_geometry, points_to_nerfstudio, v
 
 NERFSTUDIO_POINT_CLOUD = "sparse_pcd.ply"
 
-# The canonical world is metric and centered on the initial human root. A
-# 2.5-metre cube encloses the generated subject while remaining small enough
-# for 2-cm visual-hull carving to run in bounded batches.
 VISUAL_HULL_HALF_EXTENT_METERS = 1.25
 VISUAL_HULL_VOXEL_SIZE_METERS = 0.02
 VISUAL_HULL_BATCH_SIZE = 250_000
 VISUAL_HULL_MIN_POINTS = 100
-
 
 def _point_colors(
     points: object,
@@ -27,7 +21,6 @@ def _point_colors(
     projections: object,
     torch: object,
 ) -> object:
-    """Average foreground observations of each visual-hull point."""
 
     images_tensor = torch.from_numpy(np.stack(images)).to(device=points.device)
     homogeneous = torch.cat([points, torch.ones_like(points[:, :1])], dim=1)
@@ -61,18 +54,16 @@ def _point_colors(
         raise FourDAnyoneError("Visual-hull points have no foreground color observations.")
     return torch.round(color_sum / color_count).clamp(0, 255).to(torch.uint8)
 
-
 def build_sparse_point_cloud(
     images: tuple[np.ndarray, ...],
     binary_masks: np.ndarray,
     cameras: list[dict],
     device: str,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Carve a colored visual hull in the canonical 4DAnyone world."""
 
     try:
         import torch
-    except ImportError as exc:  # pragma: no cover - the inference environment always has torch.
+    except ImportError as exc:
         raise FourDAnyoneError("PyTorch is required to carve the Nerfstudio visual hull.") from exc
 
     if binary_masks.dtype != np.bool_:
@@ -140,9 +131,7 @@ def build_sparse_point_cloud(
     colors = colors.cpu().numpy()
     return points_to_nerfstudio(points_world), colors
 
-
 def write_sparse_point_cloud(path: Path, points: np.ndarray, colors: np.ndarray) -> None:
-    """Write colored XYZ vertices as a binary little-endian PLY."""
 
     if points.dtype != np.float32 or points.ndim != 2 or points.shape[1] != 3 or not np.isfinite(points).all():
         raise FourDAnyoneError("Sparse point-cloud positions must be finite float32 XYZ values.")

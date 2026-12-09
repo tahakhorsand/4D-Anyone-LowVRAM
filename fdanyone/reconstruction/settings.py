@@ -1,8 +1,5 @@
-"""Training settings at the workflow/checkpoint boundary; components take explicit arguments."""
-
 import math
 
-# Fixed algorithm settings. User-facing defaults are declared below in DEFAULTS.
 FIXED = {
     "checkpoint_steps": [],
     "carve_chunk": 1000000,
@@ -45,7 +42,7 @@ FIXED = {
 }
 DEFAULTS = {
     "steps": 100000,
-    "batch_size": 4,
+    "batch_size": 1,
     "image_scale": 1.0,
     "voxel_size": 0.025,
     "bounds": ((-3.0, -3.0, -3.0), (3.0, 3.0, 3.0)),
@@ -58,7 +55,7 @@ DEFAULTS = {
     "perceptual_start_step": 75000,
     "perceptual_compute_dtype": "bfloat16",
     "loader_workers": 4,
-    "save_every": 5000,
+    "save_every": 1000,
     "log_every": 100,
 }
 PUBLIC = frozenset(DEFAULTS)
@@ -67,14 +64,12 @@ EXECUTION = frozenset(
     ("loader_workers", "save_every", "log_every", "carve_chunk", "checkpoint_steps", "perceptual_weights")
 )
 
-
 def training_settings(options):
-    """Combine user options with algorithm settings and resolve the schedule."""
+
     return check_settings({**FIXED, **DEFAULTS, **options})
 
-
 def check_settings(values):
-    """Validate and normalize a complete recipe, including when restoring it."""
+
     missing, extra = FIELDS - values.keys(), values.keys() - FIELDS
     if missing or extra:
         raise ValueError(f"Saved recipe fields differ: missing={sorted(missing)}, extra={sorted(extra)}")
@@ -182,7 +177,6 @@ def check_settings(values):
     values["bounds"] = [list(row) for row in bounds]
     return values
 
-
 def training_identity(settings):
-    """Numerical settings, excluding execution-only options and the weight path."""
+
     return {key: value for key, value in settings.items() if key not in EXECUTION}

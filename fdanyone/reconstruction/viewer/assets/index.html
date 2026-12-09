@@ -1,9 +1,10 @@
 <!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>4DAnyone Viewer</title><link rel="stylesheet" href="assets/viewer.css?v=unified-controls-2"></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>4DAnyone Viewer</title><link rel="stylesheet" href="assets/viewer.css?v=unified-controls-3"></head>
 <body>
 <main class="player">
-  <div id="stage" tabindex="0" aria-label="Scene: drag to orbit, right-drag to pan, scroll to zoom"><canvas id="canvas"></canvas></div>
+  <div id="stage" tabindex="0" aria-label="Scene: drag to orbit, right-drag to pan, scroll to zoom"><canvas id="canvas"></canvas><canvas id="gizmo-canvas"></canvas></div>
+  <div id="live-badge" hidden></div>
   <div id="overlay" role="status"><span class="spinner"></span><h2>Loading scene</h2><p>Preparing the first frame…</p><button id="reconnect" hidden>Reconnect</button></div>
   <section class="player-controls" aria-label="Playback controls">
     <label class="sr-only" for="timeline">Timeline</label><input id="timeline" type="range" min="0" max="0" value="0" step="1">
@@ -31,11 +32,12 @@
           <button type="button" role="menuitemradio" aria-checked="false" tabindex="-1" data-background="white" data-value="white">White</button>
         </div>
       </div>
-      <details id="help-menu" class="help-menu"><summary aria-label="Controls" title="Controls"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 8.5a2.5 2.5 0 0 1 5 .5c0 2-2.5 2-2.5 4M12 16.5v.1"/></svg></summary><div class="help-panel"><h2>Controls</h2><dl><div><dt>Drag</dt><dd>Orbit</dd></div><div><dt>Right drag</dt><dd>Pan</dd></div><div><dt>Scroll</dt><dd>Zoom</dd></div><div><dt>Space</dt><dd>Play / pause</dd></div><div><dt>← / →</dt><dd>Step frame</dd></div><div><dt>R</dt><dd>Reset view</dd></div></dl></div></details>
+      <button id="screenshot" class="icon-button" type="button" aria-label="Save screenshot" title="Save screenshot (S)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h3l2-2h6l2 2h3v12H4V7zm8 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8z"/></svg></button>
+      <details id="help-menu" class="help-menu"><summary aria-label="Controls" title="Controls"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 8.5a2.5 2.5 0 0 1 5 .5c0 2-2.5 2-2.5 4M12 16.5v.1"/></svg></summary><div class="help-panel"><h2>Controls</h2><dl><div><dt>Drag</dt><dd>Orbit</dd></div><div><dt>Right drag</dt><dd>Pan</dd></div><div><dt>Scroll</dt><dd>Zoom</dd></div><div><dt>Space</dt><dd>Play / pause</dd></div><div><dt>← / →</dt><dd>Step frame</dd></div><div><dt>S</dt><dd>Screenshot</dd></div><div><dt>R</dt><dd>Reset view</dd></div></dl></div></details>
       <span class="viewer-brand" aria-label="4DAnyone">4DAnyone</span>
       </div>
     </div>
   </section>
 </main>
-<script type="module" src="assets/viewer.js?v=cas-1"></script>
+<script type="module" src="assets/viewer.js?v=cas-2"></script>
 </body></html>

@@ -1,5 +1,3 @@
-"""Decode generated views and optionally infer foreground masks."""
-
 import json
 import shutil
 from contextlib import closing
@@ -13,7 +11,6 @@ from fdanyone.output_directory import read_output_metadata
 from fdanyone.result_videos import read_target_videos
 
 from .data import staging_directory, write_json
-
 
 def make_masks(images, output, model_path, device):
     from PIL import Image
@@ -36,12 +33,15 @@ def make_masks(images, output, model_path, device):
             if index % 100 == 0 or index == len(paths):
                 print(f"masks {index}/{len(paths)}", flush=True)
 
-
 def prepare(result, output, masks=None, model_dir="models", device="cuda", *, source_id=None):
     import av
 
     result, output = Path(result).resolve(), Path(output).resolve()
-    if output.exists() or result == output or result in output.parents:
+    nested_output = (
+        result in output.parents
+        and output.relative_to(result).parts[0] in ("videos", "skeletons", "goliath40", "rcp_goliath40", "gvhmr")
+    )
+    if output.exists() or result == output or output in result.parents or nested_output:
         raise ValueError("Use a new output directory outside the source result")
     metadata = read_output_metadata(result)["output"]
     rig = json.loads((result / "cameras.json").read_text())

@@ -2,16 +2,7 @@ import {fetchCached} from "../media_cache.js";
 
 let get_wasm_bindgen = null;
 let _wasm_module = null;
-/**
- * Feature-detect WebAssembly SIMD (`simd128`).
- *
- * The viewer .wasm is compiled with `-Ctarget-feature=+simd128`, so a browser
- * without SIMD support will fail to instantiate the module with a cryptic
- * `CompileError`. We probe up-front and surface a clear error instead.
- *
- * The probe is a minimal module that uses the `v128.any_true` instruction.
- * Supported in: Chrome 91+, Firefox 89+, Safari 16.4+.
- */
+
 function has_wasm_simd() {
     try {
         return WebAssembly.validate(new Uint8Array([
@@ -27,8 +18,7 @@ const UNSUPPORTED_BROWSER_MESSAGE = "Your browser is too old to run the Rerun Vi
     "The Viewer requires WebAssembly SIMD support, available in " +
     "Chrome 91+, Firefox 89+, Safari 16.4+, or any modern Chromium-based browser. " +
     "Please update your browser and try again.";
-// The public export API uses streams so the private Wasm API can switch to incremental encoding
-// without requiring a breaking JavaScript API change.
+
 function export_stream(bytes) {
     return new ReadableStream({
         start(controller) {
@@ -38,11 +28,11 @@ function export_stream(bytes) {
     });
 }
 async function fetch_viewer_js(base_url) {
-    // @ts-ignore
+
     return (await import("./re_viewer.js")).default;
 }
 async function fetch_viewer_wasm(base_url, on_progress) {
-    //!<INLINE-MARKER-OPEN>
+
     const url = base_url
         ? new URL("./re_viewer_bg.wasm", base_url)
         : new URL("./re_viewer_bg.wasm", import.meta.url);
@@ -51,36 +41,31 @@ async function fetch_viewer_wasm(base_url, on_progress) {
         throw new Error(`Failed to fetch viewer Wasm: ${response.status} ${response.statusText}`);
     }
     return wrap_fetch_with_progress(response, on_progress);
-    //!<INLINE-MARKER-CLOSE>
+
 }
-/**
- * Estimates total uncompressed bytes for progress display.
- * This is a rough estimate — do NOT use for truncation detection.
- */
+
 function estimate_total_bytes(response) {
-    // When served with `rerun-final-length`, use that (set by `re_web_viewer_server`).
+
     const final_length = response.headers.get("rerun-final-length");
     if (final_length != null)
         return parseInt(final_length, 10);
-    // When gzip-compressed, try the GCS uncompressed-size header.
+
     if (response.headers.get("content-encoding") === "gzip") {
         const uncompressed = response.headers.get("x-goog-meta-uncompressed-size");
         if (uncompressed != null)
             return parseInt(uncompressed, 10);
-        // Fall back to content-length * 3 (good empirical approximation for gzip'd wasm).
+
         const cl = response.headers.get("content-length");
         if (cl != null)
             return parseInt(cl, 10) * 3;
     }
-    // Uncompressed: content-length is the exact size.
+
     const cl = response.headers.get("content-length");
     if (cl != null)
         return parseInt(cl, 10);
     return null;
 }
-/**
- * Wraps a fetch response to track download progress.
- */
+
 function wrap_fetch_with_progress(response, on_progress) {
     const total_bytes = estimate_total_bytes(response);
     if (!response.body)
@@ -114,8 +99,7 @@ async function load(base_url, on_progress, frame_scheduler) {
     if (!has_wasm_simd()) {
         throw new Error(UNSUPPORTED_BROWSER_MESSAGE);
     }
-    // instantiate wbg globals+module for every invocation of `load`,
-    // but don't load the JS/Wasm source every time
+
     if (!get_wasm_bindgen || !_wasm_module) {
         [get_wasm_bindgen, _wasm_module] = await Promise.all([
             fetch_viewer_js(base_url),
@@ -127,7 +111,7 @@ async function load(base_url, on_progress, frame_scheduler) {
     return class extends bindgen.WebHandle {
         free() {
             super.free();
-            // @ts-ignore
+
             bindgen.deinit();
         }
     };
@@ -143,35 +127,14 @@ function randomId() {
 function delay(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
 }
-/** Resolve a potentially relative URL against the current origin. */
+
 function resolveAbsoluteUrl(url) {
     return new URL(url, window.location.href).toString();
 }
-/**
- * Rerun Web Viewer
- *
- * ```ts
- * const viewer = new WebViewer();
- * await viewer.start();
- * ```
- *
- * Data may be provided to the Viewer as:
- * - An HTTP file URL, e.g. `viewer.start("https://app.rerun.io/version/0.37.1/examples/dna.rrd")`
- * - A Rerun gRPC URL, e.g. `viewer.start("rerun+http://127.0.0.1:9876/proxy")`
- * - A stream of log messages, via {@link WebViewer.open_channel}.
- *
- * Callbacks may be attached for various events using {@link WebViewer.on}:
- *
- * ```ts
- * viewer.on("time_update", (time) => console.log(`current time: {time}`));
- * ```
- *
- * For the full list of available events, see {@link ViewerEvent}.
- */
+
 export class WebViewer {
     #id = randomId();
-    // NOTE: Using the handle requires wrapping all calls to its methods in try/catch.
-    //       On failure, call `this.stop` to prevent a memory leak, then re-throw the error.
+
     #handle = null;
     #canvas = null;
     #loader = null;
@@ -182,13 +145,7 @@ export class WebViewer {
         injectStyle();
         setupGlobalEventListeners();
     }
-    /**
-     * Start the viewer.
-     *
-     * @param rrd URLs to `.rrd` files or gRPC connections to our SDK.
-     * @param parent The element to attach the canvas onto.
-     * @param options Web Viewer configuration.
-     */
+
     async start(rrd, parent, options) {
         parent ??= document.body;
         options ??= {};
@@ -202,7 +159,7 @@ export class WebViewer {
         this.#canvas.style.width = options.width ?? "640px";
         this.#canvas.style.height = options.height ?? "360px";
         parent.append(this.#canvas);
-        // Show loading progress bar
+
         this.#loader = document.createElement("div");
         this.#loader.innerHTML = `
       <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%; background-color: #1c1c1c; font-family: sans-serif; color: white;">
@@ -231,9 +188,7 @@ export class WebViewer {
                 progress_text.textContent = format_mib(received);
             }
         };
-        // This yield appears to be necessary to ensure that the canvas is attached to the DOM
-        // and visible. Without it we get occasionally get a panic about a failure to find a canvas
-        // element with the given ID.
+
         await delay(0);
         let base_url = options?.base_url;
         if (base_url) {
@@ -261,11 +216,9 @@ export class WebViewer {
             }
             : undefined;
         const on_viewer_event = (event_json) => {
-            // for notebooks/gradio, we can avoid a whole layer
-            // of serde by sending over the raw json directly,
-            // which will be deserialized in Python instead
+
             this.#dispatch_raw_event(event_json);
-            // for JS users, we dispatch the parsed event
+
             let event = JSON.parse(event_json);
             this.#dispatch_event(event.type, event);
         };
@@ -318,23 +271,14 @@ export class WebViewer {
             callback(event_json);
         }
     }
-    /** Internal interface */
-    // NOTE: Callbacks passed to this function must NOT invoke any viewer methods!
-    //       The `setTimeout` is omitted to avoid the 1-tick delay, as it is unnecessary,
-    //       because this is only meant to be used for sending events to Jupyter/Gradio.
-    //
-    // Do not change this without searching for grepping for usage!
+
     _on_raw_event(callback) {
         this.#raw_events.add(callback);
         return () => this.#raw_events.delete(callback);
     }
     #event_map = new Map();
     #dispatch_event(event, ...args) {
-        // Dispatch events on next tick.
-        // This is necessary because we may have been called somewhere deep within the viewer's call stack,
-        // which means that `app` may be locked. The event will not actually be dispatched until the
-        // full call stack has returned or the current task has yielded to the event loop. It does not
-        // guarantee that we will be able to acquire the lock here, but it makes it a lot more likely.
+
         setTimeout(() => {
             const callbacks = this.#event_map.get(event);
             if (callbacks) {
@@ -367,25 +311,15 @@ export class WebViewer {
             console.warn("Attempted to call `WebViewer.off` with an unregistered callback. Are you passing in the same function instance?");
         }
     }
-    /**
-     * The underlying canvas element.
-     */
+
     get canvas() {
         return this.#canvas;
     }
-    /**
-     * Returns `true` if the viewer is ready to connect to data sources.
-     */
+
     get ready() {
         return this.#state === "ready";
     }
-    /**
-     * Open a recording.
-     *
-     * The viewer must have been started via {@link WebViewer.start}.
-     *
-     * @param rrd URLs to `.rrd` files or gRPC connections to our SDK.
-     */
+
     open(rrd) {
         if (!this.#handle) {
             throw new Error(`attempted to open \`${rrd}\` in a stopped viewer`);
@@ -401,13 +335,7 @@ export class WebViewer {
             }
         }
     }
-    /**
-     * Close a recording.
-     *
-     * The viewer must have been started via {@link WebViewer.start}.
-     *
-     * @param rrd URLs to `.rrd` files or gRPC connections to our SDK.
-     */
+
     close(rrd) {
         if (!this.#handle) {
             throw new Error(`attempted to close \`${rrd}\` in a stopped viewer`);
@@ -423,15 +351,7 @@ export class WebViewer {
             }
         }
     }
-    /**
-     * Save the active recording as an `.rrd` byte stream.
-     *
-     * The snapshot is selected when this method is called.
-     * Concatenate all stream byte sequences to obtain one valid file.
-     * An individual sequence is not independently accepted by {@link WebViewer.open_channel}.
-     *
-     * @throws If the viewer is stopped or has no active recording.
-     */
+
     save_recording() {
         if (!this.#handle) {
             throw new Error(`attempted to save recording in a stopped web viewer`);
@@ -439,15 +359,7 @@ export class WebViewer {
         const bytes = this.#handle.save_recording();
         return export_stream(bytes);
     }
-    /**
-     * Save the active blueprint as an `.rbl` byte stream.
-     *
-     * The snapshot is selected when this method is called.
-     * Concatenate all stream byte sequences to obtain one valid file.
-     * An individual sequence is not independently accepted by {@link WebViewer.open_channel}.
-     *
-     * @throws If the viewer is stopped or has no active blueprint.
-     */
+
     save_blueprint() {
         if (!this.#handle) {
             throw new Error(`attempted to save blueprint in a stopped web viewer`);
@@ -455,11 +367,7 @@ export class WebViewer {
         const bytes = this.#handle.save_blueprint();
         return export_stream(bytes);
     }
-    /**
-     * Stop the viewer, freeing all associated memory.
-     *
-     * The same viewer instance may be started multiple times.
-     */
+
     stop() {
         if (this.#state === "stopped")
             return;
@@ -516,13 +424,7 @@ export class WebViewer {
         this.#loader?.remove();
         this.#loader = null;
     }
-    /**
-     * Opens a new channel for sending log messages.
-     *
-     * The channel can be used to incrementally push `rrd` chunks into the viewer.
-     *
-     * @param channel_name used to identify the channel.
-     */
+
     open_channel(channel_name = "rerun-io/web-viewer") {
         if (!this.#handle) {
             throw new Error(`attempted to open channel \"${channel_name}\" in a stopped web viewer`);
@@ -535,7 +437,7 @@ export class WebViewer {
             this.#fail("Failed to open channel", String(e));
             throw e;
         }
-        const on_send = (/** @type {Uint8Array} */ data) => {
+        const on_send = ( data) => {
             if (!this.#handle) {
                 throw new Error(`attempted to send data through channel \"${channel_name}\" to a stopped web viewer`);
             }
@@ -547,7 +449,7 @@ export class WebViewer {
                 throw e;
             }
         };
-        const on_send_table = (/** @type {Uint8Array} */ data) => {
+        const on_send_table = ( data) => {
             if (!this.#handle) {
                 throw new Error(`attempted to send data through channel \"${channel_name}\" to a stopped web viewer`);
             }
@@ -574,12 +476,7 @@ export class WebViewer {
         const get_state = () => this.#state;
         return new LogChannel(on_send, on_send_table, on_close, get_state);
     }
-    /**
-     * Force a panel to a specific state.
-     *
-     * @param panel which panel to configure
-     * @param state which state to force the panel into
-     */
+
     override_panel_state(panel, state) {
         if (!this.#handle) {
             throw new Error(`attempted to set ${panel} panel to ${state} in a stopped web viewer`);
@@ -592,11 +489,7 @@ export class WebViewer {
             throw e;
         }
     }
-    /**
-     * Toggle panel overrides set via `override_panel_state`.
-     *
-     * @param value set to a specific value. Toggles the previous value if not provided.
-     */
+
     toggle_panel_overrides(value) {
         if (!this.#handle) {
             throw new Error(`attempted to toggle panel overrides in a stopped web viewer`);
@@ -609,133 +502,70 @@ export class WebViewer {
             throw e;
         }
     }
-    /**
-     * Get the active recording id.
-     */
+
     get_active_recording_id() {
         if (!this.#handle) {
             throw new Error(`attempted to get active recording id in a stopped web viewer`);
         }
         return this.#handle.get_active_recording_id() ?? null;
     }
-    /**
-     * Set the active recording id.
-     *
-     * This is the same as clicking on the recording in the Viewer's left panel.
-     */
+
     set_active_recording_id(value) {
         if (!this.#handle) {
             throw new Error(`attempted to set active recording id to ${value} in a stopped web viewer`);
         }
         this.#handle.set_active_recording_id(value);
     }
-    /**
-     * Get the play state.
-     *
-     * This always returns `false` if the recording can't be found.
-     */
+
     get_playing(recording_id) {
         if (!this.#handle) {
             throw new Error(`attempted to get play state in a stopped web viewer`);
         }
         return this.#handle.get_playing(recording_id) || false;
     }
-    /**
-     * Set the play state.
-     *
-     * This does nothing if the recording can't be found.
-     */
+
     set_playing(recording_id, value) {
         if (!this.#handle) {
             throw new Error(`attempted to set play state to ${value ? "playing" : "paused"} in a stopped web viewer`);
         }
         this.#handle.set_playing(recording_id, value);
     }
-    /**
-     * Get the current time.
-     *
-     * The interpretation of time depends on what kind of timeline it is:
-     *
-     * - For time timelines, this is the time in nanoseconds.
-     * - For sequence timelines, this is the sequence number.
-     *
-     * This always returns `0` if the recording or timeline can't be found.
-     */
+
     get_current_time(recording_id, timeline) {
         if (!this.#handle) {
             throw new Error(`attempted to get current time in a stopped web viewer`);
         }
         return this.#handle.get_time_for_timeline(recording_id, timeline) || 0;
     }
-    /**
-     * Set the current time.
-     *
-     * Equivalent to clicking on the timeline in the time panel at the specified `time`.
-     * The interpretation of `time` depends on what kind of timeline it is:
-     *
-     * - For time timelines, this is the time in nanoseconds.
-     * - For sequence timelines, this is the sequence number.
-     *
-     * This does nothing if the recording or timeline can't be found.
-     */
+
     set_current_time(recording_id, timeline, time) {
         if (!this.#handle) {
             throw new Error(`attempted to set current time to ${time} in a stopped web viewer`);
         }
         this.#handle.set_time_for_timeline(recording_id, timeline, time);
     }
-    /**
-     * Get the active timeline.
-     *
-     * This always returns `null` if the recording can't be found.
-     */
+
     get_active_timeline(recording_id) {
         if (!this.#handle) {
             throw new Error(`attempted to get active timeline in a stopped web viewer`);
         }
         return this.#handle.get_active_timeline(recording_id) ?? null;
     }
-    /**
-     * Set the active timeline.
-     *
-     * This does nothing if the recording or timeline can't be found.
-     */
+
     set_active_timeline(recording_id, timeline) {
         if (!this.#handle) {
             throw new Error(`attempted to set active timeline to ${timeline} in a stopped web viewer`);
         }
         this.#handle.set_active_timeline(recording_id, timeline);
     }
-    /**
-     * Get the time range for a timeline.
-     *
-     * This always returns `null` if the recording or timeline can't be found.
-     */
+
     get_time_range(recording_id, timeline) {
         if (!this.#handle) {
             throw new Error(`attempted to get time range in a stopped web viewer`);
         }
         return this.#handle.get_timeline_time_range(recording_id, timeline);
     }
-    /**
-     * Toggle fullscreen mode.
-     *
-     * This does nothing if `allow_fullscreen` was not set to `true` when starting the viewer.
-     *
-     * Fullscreen mode works by updating the underlying `<canvas>` element's `style`:
-     * - `position` to `fixed`
-     * - width/height/top/left to cover the entire viewport
-     *
-     * When fullscreen mode is toggled off, the style is restored to its previous values.
-     *
-     * When fullscreen mode is toggled on, any other instance of the viewer on the page
-     * which is already in fullscreen mode is toggled off. This means that it doesn't
-     * have to be tracked manually.
-     *
-     * This functionality can also be directly accessed in the viewer:
-     * - The maximize/minimize top panel button
-     * - The `Toggle fullscreen` UI command (accessible via the command palette, CTRL+P)
-     */
+
     toggle_fullscreen() {
         if (!this.#allow_fullscreen)
             return;
@@ -808,11 +638,7 @@ export class LogChannel {
     #on_close;
     #get_state;
     #closed = false;
-    /**
-     * @param on_send
-     * @param on_close
-     * @param get_state
-     */
+
     constructor(on_send, on_send_table, on_close, get_state) {
         this.#on_send = on_send;
         this.#on_send_table = on_send_table;
@@ -822,13 +648,7 @@ export class LogChannel {
     get ready() {
         return !this.#closed && this.#get_state() === "ready";
     }
-    /**
-     * Send an `rrd` containing log messages to the viewer.
-     *
-     * Does nothing if `!this.ready`.
-     *
-     * @param rrd_bytes Is an rrd file stored in a byte array, received via some other side channel.
-     */
+
     send_rrd(rrd_bytes) {
         if (!this.ready)
             return;
@@ -839,11 +659,7 @@ export class LogChannel {
             return;
         this.#on_send_table(table_bytes);
     }
-    /**
-     * Close the channel.
-     *
-     * Does nothing if `!this.ready`.
-     */
+
     close() {
         if (!this.ready)
             return;
@@ -884,7 +700,7 @@ const css = `
 function injectStyle() {
     const ID = "__rerun_viewer_style";
     if (document.getElementById(ID)) {
-        // already injected
+
         return;
     }
     const style = document.createElement("style");
@@ -899,4 +715,3 @@ function setupGlobalEventListeners() {
         }
     });
 }
-//# sourceMappingURL=index.js.map

@@ -1,11 +1,8 @@
-"""Flat native 4D Gaussians and their conditional 3D distributions."""
-
 import torch
 from torch import nn
 from torch.nn import functional as F
 
 C0 = 0.28209479177387814
-
 
 def rotation4(left, right):
     a, b, c, d = F.normalize(left, dim=-1).unbind(-1)
@@ -13,7 +10,6 @@ def rotation4(left, right):
     lmat = torch.stack((a, -b, -c, -d, b, a, -d, c, c, d, a, -b, d, -c, b, a), -1).reshape(-1, 4, 4)
     rmat = torch.stack((p, q, r, s, -q, p, -s, r, -r, s, p, -q, -s, -r, q, p), -1).reshape(-1, 4, 4)
     return lmat @ rmat
-
 
 def covariance4(log_scale, log_time_scale, left, right, packed=False):
     scale = torch.cat((log_scale, log_time_scale), -1).exp()
@@ -33,7 +29,6 @@ def covariance4(log_scale, log_time_scale, left, right, packed=False):
     if packed:
         spatial = spatial[:, [0, 0, 0, 1, 1, 2], [0, 1, 2, 1, 2, 2]]
     return spatial, velocity, temporal
-
 
 def sh_color(coefficients, direction, degree):
     x, y, z = direction.unbind(-1)
@@ -59,7 +54,6 @@ def sh_color(coefficients, direction, degree):
             -0.5900435899266435 * x * (x * x - 3 * y * y),
         ]
     return ((coefficients[:, : len(basis)] * torch.stack(basis, -1)[..., None]).sum(1) + 0.5).clamp(0, 1)
-
 
 class Gaussians(nn.Module):
     names = ("xyz", "time", "scale", "time_scale", "left", "right", "opacity", "dc", "sh")
@@ -91,9 +85,8 @@ class Gaussians(nn.Module):
     def evaluate(self, time, camera_center, threshold, visibility=None, packed=False):
         return evaluate_conditional(self, self.covariance(packed), time, camera_center, threshold, visibility)
 
-
 def evaluate_conditional(model, conditional, time, camera_center, threshold, visibility=None, indices=None):
-    """Shared training/playback evaluation; optional indices are exact temporal survivors."""
+
     covariance, velocity, variance = conditional
     if indices is None:
         dt = time - model.time
@@ -110,7 +103,7 @@ def evaluate_conditional(model, conditional, time, camera_center, threshold, vis
         visible = visibility(xyz.detach())
         xyz, indices, opacity = xyz[visible], indices[visible], opacity[visible]
     direction = F.normalize(xyz - camera_center, dim=-1)
-    # Inactive SH must be absent from autograd, so Adam does not advance its step.
+
     coefficients = torch.cat((model.dc[indices], model.sh[indices]), 1) if model.degree else model.dc[indices]
     rgb = sh_color(coefficients, direction, model.degree)
     return xyz, covariance[indices], rgb, opacity, indices

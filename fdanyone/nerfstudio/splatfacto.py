@@ -1,5 +1,3 @@
-"""A Splatfacto method using the reconstruction perceptual objective."""
-
 from __future__ import annotations
 
 from copy import deepcopy
@@ -13,10 +11,8 @@ from fdanyone.assets import PERCEPTUAL_VGG19
 from fdanyone.download import ensure_perceptual_vgg19
 from fdanyone.nerfstudio.perceptual import VGG19PerceptualLoss
 
-
 @dataclass
 class PerceptualSplatfactoModelConfig(SplatfactoModelConfig):
-    """Splatfacto configuration with the custom VGG-19 perceptual loss."""
 
     _target: type = field(default_factory=lambda: PerceptualSplatfactoModel)
     perceptual_loss_weight: float = 0.5
@@ -26,9 +22,7 @@ class PerceptualSplatfactoModelConfig(SplatfactoModelConfig):
     perceptual_compute_dtype: str = "float32"
     """VGG convolution dtype: float32 or bfloat16 with FP32 fallback on unsupported GPUs."""
 
-
 class PerceptualSplatfactoModel(SplatfactoModel):
-    """Nerfstudio Splatfacto with the custom pixel-plus-feature loss."""
 
     config: PerceptualSplatfactoModelConfig
 
@@ -67,12 +61,8 @@ class PerceptualSplatfactoModel(SplatfactoModel):
         )
         return loss_dict
 
-
 def splatfacto_perceptual_method() -> MethodSpecification:
-    """Register the custom method without patching the Nerfstudio checkout."""
 
-    # Start from the installed Nerfstudio version's own Splatfacto recipe so
-    # optimizer defaults remain aligned with that installation.
     from nerfstudio.configs.method_configs import method_configs
 
     config = deepcopy(method_configs["splatfacto"])

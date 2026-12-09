@@ -1,9 +1,6 @@
-"""Prefetch input batches without advancing the checkpoint's committed sampler."""
-
 import cv2
 import torch
 from torch.utils.data import DataLoader, Dataset
-
 
 class Sampler:
     def __init__(self, size, seed):
@@ -13,7 +10,7 @@ class Sampler:
         self.position = 0
 
     def next(self, count, step):
-        # The established recipe opens a new 500-iteration loader each epoch.
+
         if step % 500 == 0 or self.position >= len(self.order):
             self.order = torch.randperm(self.size, generator=self.generator)
             self.position = 0
@@ -28,35 +25,39 @@ class Sampler:
         self.order, self.position = state["order"].cpu(), state["position"]
         self.generator.set_state(state["rng"].cpu())
 
-
 class InputPixels(Dataset):
-    def __init__(self, training_data):
+    def __init__(self, training_data, allowed_indices=None):
         self.training_data = training_data
+        self.allowed_indices = allowed_indices
 
     def __getitem__(self, index):
-        return torch.from_numpy(self.training_data.pixels(index)), index
+        real_index = self.allowed_indices[index] if self.allowed_indices is not None else index
+        return torch.from_numpy(self.training_data.pixels(real_index)), real_index
 
     def __len__(self):
-        return len(self.training_data)
-
+        return len(self.allowed_indices) if self.allowed_indices is not None else len(self.training_data)
 
 def worker_init(worker_id):
     cv2.setNumThreads(1)
     torch.set_num_threads(1)
 
-
 def planned_batches(sampler, count, start, end):
     for step in range(start, end):
         yield sampler.next(count, step)
 
-
-def batches(training_data, sampler, start, end, device, *, batch_size, loader_workers, seed):
-    # DataLoader may request several future batches. Only the consumer commits progress.
+def batches(training_data, sampler, start, end, device, *, batch_size, loader_workers, seed, frame_window=None):
+    if getattr(training_data, "cached_pixels", False):
+        loader_workers = 0
+    allowed = None
+    if frame_window is not None:
+        start_f, end_f = int(frame_window[0]), int(frame_window[1])
+        num_frames = len(training_data.frames)
+        allowed = [c * num_frames + f for c in range(len(training_data.cameras)) for f in range(start_f, end_f)]
     planned = Sampler(sampler.size, seed)
     planned.restore(sampler.state_dict())
     kwargs = dict(prefetch_factor=2, multiprocessing_context="spawn") if loader_workers else {}
     loader = DataLoader(
-        InputPixels(training_data),
+        InputPixels(training_data, allowed),
         batch_sampler=planned_batches(planned, batch_size, start, end),
         num_workers=loader_workers,
         pin_memory=True,
@@ -65,6 +66,16 @@ def batches(training_data, sampler, start, end, device, *, batch_size, loader_wo
         **kwargs,
     )
     iterator = iter(loader)
+    if getattr(training_data, "cached_pixels", False):
+        for step in range(start, end):
+            pixels, indices = next(iterator)
+            pixels = pixels.to(device).float().div_(255)
+            expected_raw = sampler.next(batch_size, step)
+            expected = [allowed[i] for i in expected_raw] if allowed is not None else expected_raw
+            if indices.tolist() != expected:
+                raise RuntimeError("Prefetched batch differs from committed sampler")
+            yield pixels, indices.tolist()
+        return
     stream = torch.cuda.Stream(device=device)
 
     def preload():
@@ -82,7 +93,8 @@ def batches(training_data, sampler, start, end, device, *, batch_size, loader_wo
         pixels, indices = pending
         pixels.record_stream(torch.cuda.current_stream(device))
         pending = preload() if step + 1 < end else None
-        expected = sampler.next(batch_size, step)
+        expected_raw = sampler.next(batch_size, step)
+        expected = [allowed[i] for i in expected_raw] if allowed is not None else expected_raw
         if indices != expected:
             raise RuntimeError("Prefetched batch differs from committed sampler")
         yield pixels, indices

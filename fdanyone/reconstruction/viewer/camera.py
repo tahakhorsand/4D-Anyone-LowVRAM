@@ -1,9 +1,6 @@
-"""World-unit OpenCV cameras for a browser orbit controller."""
-
 import math
 
 import numpy as np
-
 
 def vector(value):
     value = np.asarray(value, dtype=np.float64)
@@ -11,13 +8,11 @@ def vector(value):
         raise ValueError("Invalid camera vector")
     return value
 
-
 def normalize(value):
     length = np.linalg.norm(value)
     if length < 1e-8:
         raise ValueError("Degenerate camera")
     return value / length
-
 
 def orbit_camera(pose, width, height):
     position, target, up = (vector(pose[key]) for key in ("position", "target", "up"))
@@ -38,34 +33,27 @@ def orbit_camera(pose, width, height):
         height=height,
     )
 
-
 def world_up(cameras):
-    """Gravity up for a calibrated rig: the mean image-up of its cameras.
 
-    Rig cameras share an elevation around the subject, so their pitch cancels;
-    a single camera's image-up leans toward its viewing direction.
-    """
     poses = np.linalg.inv(np.asarray([camera["w2c"] for camera in cameras]))
     up = -poses[:, :3, 1].mean(0)
     if np.linalg.norm(up) < 1e-6:
         up = -poses[0, :3, 1]
     return normalize(up)
 
-
 def initial_pose(cameras):
     poses = np.linalg.inv(np.asarray([camera["w2c"] for camera in cameras]))
     positions, directions = poses[:, :3, 3], poses[:, :3, 2]
-    # Least-squares intersection of the calibrated optical axes, in world units.
+
     projections = np.eye(3)[None] - directions[:, :, None] * directions[:, None, :]
     target = np.linalg.lstsq(projections.sum(0), (projections @ positions[..., None]).sum(0)[:, 0], rcond=None)[0]
     first = cameras[0]
-    # Preserve camera 0's optical axis exactly; the fit only estimates orbit distance.
+
     distance = float(np.dot(target - positions[0], directions[0]))
     if not np.isfinite(distance) or distance < 1e-5:
         distance = max(float(np.median(np.linalg.norm(positions - target, axis=1))), 1.0)
     target = positions[0] + directions[0] * distance
-    # Orbit about gravity so dragging keeps the ground level. A camera looking
-    # (almost) straight along it would be degenerate; keep its own image-up.
+
     up = world_up(cameras)
     if abs(np.dot(directions[0], up)) > 0.995:
         up = normalize(-poses[0, :3, 1])

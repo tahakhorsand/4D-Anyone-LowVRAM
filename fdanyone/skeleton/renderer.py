@@ -1,5 +1,3 @@
-"""Dependency-light, depth-aware Goliath40 rasterization."""
-
 from __future__ import annotations
 
 import math
@@ -27,7 +25,6 @@ _BODY_SCALE_SEGMENTS = (
 )
 _BODY_CENTER_NAMES = ("left-shoulder", "right-shoulder", "left-hip", "right-hip")
 
-
 def _name_index(names) -> dict[str, int]:
     normalized = [str(name).strip().lower().replace("_", "-") for name in names]
     mapping = dict(zip(normalized, range(len(normalized)), strict=True))
@@ -35,9 +32,7 @@ def _name_index(names) -> dict[str, int]:
         raise ValueError("Keypoint names must be unique after normalization.")
     return mapping
 
-
 def estimate_body_height(keypoints_3d: np.ndarray, names) -> float:
-    """Robustly infer physical body height from stable anatomical segments."""
 
     points = np.asarray(keypoints_3d, dtype=np.float64)
     if points.ndim != 3 or points.shape[1:] != (len(names), 3):
@@ -70,14 +65,12 @@ def estimate_body_height(keypoints_3d: np.ndarray, names) -> float:
             heights = trimmed
     return float(np.median(heights))
 
-
 def projected_body_scales(
     keypoint_depths: np.ndarray,
     names,
     body_height_3d: float,
     focal_px: float,
 ) -> np.ndarray:
-    """Convert physical body height and camera depth to per-frame pixel scale."""
 
     depths = np.asarray(keypoint_depths, dtype=np.float64)
     if depths.ndim != 2 or depths.shape[1] != len(names):
@@ -100,7 +93,6 @@ def projected_body_scales(
     scales[enough] = (body_height_3d * focal_px / mean_depths[enough]).astype(np.float32)
     return scales
 
-
 def _draw_point(z_buffer, canvas, point, depth, radius, color) -> None:
     if not np.isfinite(depth) or depth <= 0:
         return
@@ -117,7 +109,6 @@ def _draw_point(z_buffer, canvas, point, depth, radius, color) -> None:
     update = mask & (depth <= view)
     view[update] = depth
     canvas[y0:y1, x0:x1][update] = color
-
 
 def _draw_line(z_buffer, canvas, p1, p2, d1, d2, thickness, color) -> None:
     if not np.isfinite(d1) or not np.isfinite(d2) or max(d1, d2) <= 0:
@@ -145,7 +136,6 @@ def _draw_line(z_buffer, canvas, p1, p2, d1, d2, thickness, color) -> None:
     view[update] = depth[update]
     canvas[y0:y3, x0:x3][update] = color
 
-
 def render_goliath40(
     keypoints: np.ndarray,
     depths: np.ndarray,
@@ -158,7 +148,6 @@ def render_goliath40(
     score_threshold: float = 0.3,
     body_scale_px: float | None = None,
 ) -> np.ndarray:
-    """Render one RGB frame using the reference Sapiens2 sizing rules."""
 
     canvas_scale = max(1.0, INFERENCE.skeleton_max_dimension / max(output_height, output_width))
     render_height = int(round(output_height * canvas_scale))
@@ -168,10 +157,7 @@ def render_goliath40(
     points[:, 1] *= render_height / canvas_height
     depths = np.asarray(depths, dtype=np.float32)
     scores = np.asarray(scores, dtype=np.float32)
-    # Keep the reference renderer's BGR draw -> resize -> RGB conversion order.
-    # Resizing a channel-permuted uint8 image can differ by one LSB in OpenCV's
-    # optimized interpolation kernels, so drawing directly in RGB is not quite
-    # byte-exact even though the colors are semantically identical.
+
     canvas = np.zeros((render_height, render_width, 3), dtype=np.uint8)
     z_buffer = np.full((render_height, render_width), np.inf, dtype=np.float32)
     line_scale = render_height / 1024.0

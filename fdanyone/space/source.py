@@ -1,5 +1,3 @@
-"""Read clip timing and prepare native-resolution synchronized source previews."""
-
 from __future__ import annotations
 
 import hashlib
@@ -15,9 +13,7 @@ from fdanyone.config import INFERENCE
 from fdanyone.errors import ConfigurationError, FourDAnyoneError
 from fdanyone.video import _decode_frames, _rotation_degrees, _stream_rate, choose_canonical_fps, validate_clip_options
 
-
 def _remux_source(source, destination, *, fps, indices, start_time, check_cancelled):
-    """Keep the compressed frames when the entire input already matches the clip."""
 
     if start_time or (indices is not None and list(indices) != list(range(INFERENCE.num_frames))):
         return None
@@ -65,11 +61,9 @@ def _remux_source(source, destination, *, fps, indices, start_time, check_cancel
             "source_indices": list(range(INFERENCE.num_frames)),
         }
 
-
 def prepare_source(
     source: Path, cache_dir: Path, *, fps=None, indices=None, start_time=0.0, check_cancelled=lambda: None
 ):
-    """Share source media across input, motion and result previews with the same timeline."""
 
     check_cancelled()
     source = source.resolve()
@@ -89,15 +83,13 @@ def prepare_source(
         if indices is None or info["source_indices"] == indices:
             return {**info, "path": str(destination)}
     if indices is not None:
-        # A saved motion can use a different sampling timeline. Keep both files
-        # immutable so an open input preview continues to use its own frames.
+
         timeline = hashlib.sha256(json.dumps(indices).encode()).hexdigest()[:24]
         destination = destination.with_name(f"{timeline}.mp4")
     info = encode_source(
         source, destination, fps=fps, indices=indices, start_time=start_time, check_cancelled=check_cancelled
     )
     return {**info, "path": str(destination)}
-
 
 def encode_source(
     source: Path,
@@ -108,7 +100,6 @@ def encode_source(
     start_time=0.0,
     check_cancelled=lambda: None,
 ) -> dict:
-    """Reuse matching compressed frames or resample with two decoded frames in memory."""
 
     info_path = destination.with_suffix(".json")
     if destination.is_file() and info_path.is_file():
@@ -204,7 +195,6 @@ def encode_source(
     finally:
         temporary.unlink(missing_ok=True)
 
-
 @dataclass(frozen=True)
 class ClipTiming:
     source_fps: Fraction
@@ -212,7 +202,7 @@ class ClipTiming:
 
     @classmethod
     def read(cls, path: Path | None):
-        """Read the selected video's header once, without decoding its frames."""
+
         if path is None:
             return None
         try:
@@ -236,15 +226,13 @@ class ClipTiming:
         ) or choose_canonical_fps(self.source_fps)
         if self.duration is None:
             return 0.0
-        # The last frame's timestamp precedes the container's end by one source
-        # frame. Round down so the slider endpoint still contains all 121 frames.
+
         last = self.duration - 1 / self.source_fps
         maximum = max(Fraction(0), last - Fraction(INFERENCE.num_frames - 1) / rate)
         return float(maximum * 100 // 1) / 100
 
-
 def probe_input(video: Path, start_time: float, target_fps="auto") -> None:
-    """Reject unreadable or short clips before queuing GPU work."""
+
     rate = validate_clip_options(
         start_time=start_time,
         fps=None if str(target_fps).lower() == "auto" else target_fps,

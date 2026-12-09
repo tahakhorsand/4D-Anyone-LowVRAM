@@ -1,5 +1,3 @@
-"""One output directory, its saved CLI request and original source identity."""
-
 from __future__ import annotations
 
 import hashlib
@@ -21,7 +19,6 @@ from fdanyone.space.viewer import read_result
 
 REPOSITORY = Path(__file__).resolve().parents[2]
 
-
 @dataclass(frozen=True)
 class SpaceConfig:
     output_dir: Path
@@ -33,23 +30,19 @@ class SpaceConfig:
     video_path: Path | None = None
     reference_video_paths: tuple[Path, ...] = ()
 
-
 def repository_path(value: str | Path) -> Path:
     path = Path(value).expanduser()
     return Path(os.path.abspath(path if path.is_absolute() else REPOSITORY / path))
 
-
 def path_label(value: str | Path) -> str:
     path = repository_path(value)
     return str(path.relative_to(REPOSITORY)) if path.is_relative_to(REPOSITORY) else str(path)
-
 
 def saved_request(directory: Path) -> dict:
     request = read_run_request(directory)
     if request is None:
         raise ConfigurationError(f"No saved 4DAnyone task: {directory}. A {REQUEST_FILE} file is required.")
     return request
-
 
 def ensure_new_output(directory: Path) -> None:
     if directory.is_symlink() or directory.exists() and (not directory.is_dir() or any(directory.iterdir())):
@@ -58,14 +51,13 @@ def ensure_new_output(directory: Path) -> None:
             "or omit --video_path to open the saved task."
         )
 
-
 def resolve_task(video_path: str | Path | None, output_dir: str | Path | None) -> tuple[Path | None, Path]:
     if video_path is None and output_dir is None:
-        raise ConfigurationError("Provide --video_path for a new task, or --output_dir to open a saved task.")
+        return None, resolve_output_path(repository_path(Path("outputs") / f"new_{datetime.now():%Y%m%d_%H%M%S}"))
     source = repository_path(video_path).resolve() if video_path is not None else None
     if output_dir is None:
         stem = re.sub(r"[^\w-]", "_", source.stem)[:60] or "clip"
-        output_dir = Path("data/4danyone") / stem / f"{datetime.now():%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:6]}"
+        output_dir = Path("outputs") / f"{stem}_{datetime.now():%Y%m%d_%H%M%S}"
     destination = resolve_output_path(repository_path(output_dir))
     if source is not None:
         ensure_new_output(destination)
@@ -74,9 +66,8 @@ def resolve_task(video_path: str | Path | None, output_dir: str | Path | None) -
         saved_request(destination)
     return source, destination
 
-
 def source_matches(source: Path, identity: dict, cache_dir: Path) -> bool:
-    """Use the saved content hash and the motion cache's exact source clock."""
+
     try:
         stat = source.stat()
         if (stat.st_size, stat.st_mtime_ns) != (identity["size_bytes"], identity["mtime_ns"]):
@@ -93,7 +84,6 @@ def source_matches(source: Path, identity: dict, cache_dir: Path) -> bool:
     except (OSError, KeyError):
         return False
 
-
 @dataclass(frozen=True)
 class SavedTask:
     directory: Path
@@ -107,7 +97,6 @@ class SavedTask:
     @property
     def resumable(self) -> bool:
         return not self.complete and not self.error and self.source is not None and self.references_available
-
 
 def read_task(directory: Path, cache_dir: Path) -> SavedTask:
     request = saved_request(directory)
@@ -124,8 +113,7 @@ def read_task(directory: Path, cache_dir: Path) -> SavedTask:
         read_result(directory)
         complete = True
     except (FourDAnyoneError, OSError, ValueError) as exc:
-        # An absent metadata file means the CLI has not published a result yet.
-        # An invalid published result requires repair, not another inference run.
+
         if (directory / "metadata.json").exists():
             error = str(exc)
     references_available = (

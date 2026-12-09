@@ -1,5 +1,3 @@
-"""Shared denoising math for RCP, single-GPU, and multi-GPU execution."""
-
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
@@ -8,7 +6,6 @@ if TYPE_CHECKING:
     from torch import Tensor
 
     from fdanyone.model.loader import Denoiser
-
 
 def denoise_group(
     denoiser: Denoiser,
@@ -19,7 +16,6 @@ def denoise_group(
     null_pose_feature: Tensor,
     step_index: int,
 ) -> Tensor:
-    """Advance one camera group by one scheduler step."""
 
     import torch
 

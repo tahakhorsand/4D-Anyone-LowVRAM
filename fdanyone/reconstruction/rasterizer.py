@@ -1,14 +1,10 @@
-"""One gsplat backend shared by training and offline rendering."""
-
 import math
 
 import torch
 
 from .data import camera_tensors
 
-
 class Camera:
-    """Static camera tensors in training units; prepare once and reuse across frames."""
 
     def __init__(self, camera, device, *, far, image_scale, near, space_scale):
         self.k, self.view, self.height, self.width = camera_tensors(camera, device, space_scale, image_scale)
@@ -31,7 +27,6 @@ class Camera:
         hom = torch.cat((xyz, torch.ones_like(xyz[:, :1])), -1) @ self.clip.T
         ndc = hom[:, :3] / (hom[:, 3:] + 1e-7)
         return (ndc[:, :2].abs() < 1.2).all(-1) & (ndc[:, 2].abs() < 1.01)
-
 
 def render(model, camera: Camera, time, *, marginal_threshold):
     from gsplat.cuda._wrapper import fully_fused_projection, isect_offset_encode, isect_tiles, rasterize_to_pixels
@@ -73,7 +68,6 @@ def render(model, camera: Camera, time, *, marginal_threshold):
         alpha[0].permute(2, 0, 1),
         (indices, means, radii[0].amax(-1) / max(height, width), (width, height)),
     )
-
 
 @torch.no_grad()
 def accumulate_statistics(model, metadata):

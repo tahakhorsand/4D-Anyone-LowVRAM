@@ -22,6 +22,7 @@ outputs/
 /data/.download/
 .download-*/
 /data/source/pexels/*.mp4
+/data/*.mp4
 /models/
 /checkpoints/
 *.safetensors
@@ -37,3 +38,15 @@ outputs/
 # Local agent state may contain private provenance.
 .claude/
 work/
+
+python_runtime/
+.cache/
+venv/
+/data/projects/
+/data/nerfstudio_datasets/
+/data/training_outputs/
+gui_config.json
+*.log
+*.bak
+*.tmp
+*.rrd

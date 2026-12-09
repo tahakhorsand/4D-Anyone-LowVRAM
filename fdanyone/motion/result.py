@@ -1,5 +1,3 @@
-"""Reusable GVHMR result stored as JSON plus safetensors."""
-
 from __future__ import annotations
 
 import json
@@ -12,7 +10,6 @@ from fdanyone.errors import FourDAnyoneError
 
 SMPL_PARAMETER_NAMES = ("body_pose", "betas", "global_orient", "transl")
 SMPL_PARAMETER_WIDTHS = {"body_pose": 63, "betas": 10, "global_orient": 3, "transl": 3}
-
 
 @dataclass(frozen=True)
 class MotionResult:
@@ -97,7 +94,6 @@ class MotionResult:
             raise FourDAnyoneError("observed_keypoints_2d contains non-finite values.")
 
     def validate_against_clip(self, clip) -> None:
-        """Reject a cached result produced from a different video timeline."""
 
         self.validate(expected_frames=len(clip.frames))
         expected_timestamps = tuple(float(frame.canonical_timestamp) for frame in clip.frames)
@@ -160,12 +156,7 @@ class MotionResult:
         root = Path(directory).expanduser().resolve()
         metadata = json.loads((root / "motion.json").read_text())
         tensors = load_file(str(root / metadata["tensor_file"]), device="cpu")
-        # ``safetensors`` may keep the source file memory-mapped for as long as
-        # returned tensors own that storage.  Motion results live until final
-        # export, which in turn can leave an in-use ``.efc_*`` tombstone on
-        # CPFS/NFS when scratch cleanup unlinks the backing file.  The payload
-        # is tiny compared with the generated videos, so take ownership here
-        # and close the file mapping at this explicit process boundary.
+
         owned = {name: tensor.clone() for name, tensor in tensors.items()}
         del tensors
         result = cls(

@@ -1,1 +1,1 @@
-"""Camera and crop geometry."""
+pass

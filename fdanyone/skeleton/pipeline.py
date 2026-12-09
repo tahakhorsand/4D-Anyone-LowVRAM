@@ -1,5 +1,3 @@
-"""Build source-aware Goliath40 conditioning for multi-view generation."""
-
 from __future__ import annotations
 
 import json
@@ -37,12 +35,10 @@ from fdanyone.views import ViewPlan
 
 LOGGER = logging.getLogger("fdanyone")
 
-
 @dataclass(frozen=True)
 class ConditioningVideo:
     path: Path
     crop: Crop
-
 
 @dataclass(frozen=True)
 class Conditioning:
@@ -127,7 +123,6 @@ class Conditioning:
             reference_videos=reference_videos,
         )
 
-
 @dataclass(frozen=True)
 class _BodyGeometry:
     vertices_world: np.ndarray
@@ -138,7 +133,6 @@ class _BodyGeometry:
     regressor_metadata: dict[str, int | str]
     mesh_world: np.ndarray | None = None
     mesh_faces: np.ndarray | None = None
-
 
 def _video_tensor(path: Path, num_frames: int, *, crop: Crop | None = None):
     import torch
@@ -169,14 +163,12 @@ def _video_tensor(path: Path, num_frames: int, *, crop: Crop | None = None):
         raise FourDAnyoneError(f"Video {path} has {len(output_frames)} decoded frames, expected {num_frames}.")
     return torch.stack(output_frames, dim=1).unsqueeze(0).contiguous()
 
-
 def _safe_regressor_metadata(support_shape: tuple[int, ...]) -> dict[str, int | str]:
     return {
         "format": "sparse_vertex_regressor",
         "num_keypoints": int(support_shape[0]),
         "support_vertices_per_keypoint": int(support_shape[1]),
     }
-
 
 def _load_regressor(path: Path, device):
     import torch
@@ -191,13 +183,11 @@ def _load_regressor(path: Path, device):
         raise AssetError("MHR70 regressor keypoint order does not match the frozen Goliath70 schema.")
     return support, weights, _safe_regressor_metadata(tuple(support.shape))
 
-
 @contextmanager
 def _gvhmr_geometry_context(gvhmr_root: Path):
     install_pytorch3d_compat()
     with gvhmr_imports(gvhmr_root):
         yield
-
 
 def _body_geometry(
     motion: MotionResult,
@@ -276,7 +266,6 @@ def _body_geometry(
     torch.cuda.empty_cache()
     return result
 
-
 def _front_direction(joints: np.ndarray) -> np.ndarray:
     first = joints[0]
     left = first[1, [0, 2]] - first[2, [0, 2]] + first[16, [0, 2]] - first[17, [0, 2]]
@@ -286,20 +275,17 @@ def _front_direction(joints: np.ndarray) -> np.ndarray:
     left /= norm
     return np.array([left[1], 0.0, -left[0]], dtype=np.float64)
 
-
 def _projection_shape(height: int, width: int, max_render_height: int = 1280) -> tuple[int, int]:
     divisor = 2
     while height / divisor > max_render_height:
         divisor += 1
     return height // divisor, width // divisor
 
-
 def _output_skeleton_shape(height: int, width: int) -> tuple[int, int]:
     while max(height, width) > INFERENCE.skeleton_max_dimension:
         height //= 2
         width //= 2
     return max(2, height - height % 2), max(2, width - width % 2)
-
 
 def _scale_crop(crop: Crop, *, scale_y: float, scale_x: float) -> Crop:
     original_height = max(1, int(round(crop.original_height * scale_y)))
@@ -319,7 +305,6 @@ def _scale_crop(crop: Crop, *, scale_y: float, scale_x: float) -> Crop:
         crop.output_width,
     )
 
-
 def _cropped_camera(camera: Camera, crop: Crop) -> Camera:
     intrinsic = transform_intrinsics(np.asarray(camera.K), crop)
     return replace(
@@ -328,7 +313,6 @@ def _cropped_camera(camera: Camera, crop: Crop) -> Camera:
         image_width=crop.output_width,
         image_height=crop.output_height,
     )
-
 
 def _resized_camera(camera: Camera, image_height: int, image_width: int) -> Camera:
     intrinsic = np.asarray(camera.K, dtype=np.float64).copy()
@@ -342,7 +326,6 @@ def _resized_camera(camera: Camera, image_height: int, image_width: int) -> Came
         image_height=image_height,
     )
 
-
 def _foreground_crop(masks: np.ndarray) -> Crop:
     height, width = masks.shape[-2:]
     return crop_from_bounds(
@@ -355,11 +338,10 @@ def _foreground_crop(masks: np.ndarray) -> Crop:
         allow_upscale=CROP.allow_upscale,
     )
 
-
 def _prepare_references(
     paths: tuple[Path, ...], clip: CanonicalClip, root: Path, foreground_model: str | Path, device: str
 ) -> tuple[tuple[ConditioningVideo, ...], list[dict]]:
-    """Sample each camera on the source clock and fit one crop for its entire clip."""
+
     videos, records = [], []
     for index, path in enumerate(paths):
         LOGGER.info("Preparing reference %d/%d: %s", index + 1, len(paths), path.name)
@@ -380,7 +362,6 @@ def _prepare_references(
         del reference, union
     return tuple(videos), records
 
-
 def build_skeleton_conditioning(
     *,
     motion: MotionResult,
@@ -393,7 +374,6 @@ def build_skeleton_conditioning(
     view_plan: ViewPlan,
     reference_video_paths: tuple[Path, ...] = (),
 ) -> Conditioning:
-    """Build source, RCP, and target conditioning on one camera grid."""
 
     gvhmr_root, _ = validate_gvhmr(gvhmr_root)
     root = Path(output_dir).expanduser().resolve()
@@ -422,8 +402,7 @@ def build_skeleton_conditioning(
     framing_pitches = tuple(dict.fromkeys((*view_plan.layer_pitches, int(CAMERA.pitch_degrees))))
 
     def camera_factory(radius: float, target_height: float) -> tuple[Camera, ...]:
-        # A full safety ring at every requested pitch keeps framing independent
-        # of view density while covering all target and canonical RCP cameras.
+
         candidate_center = center.copy()
         candidate_center[1] = target_height
         return tuple(
@@ -477,6 +456,17 @@ def build_skeleton_conditioning(
         layer_pitches=view_plan.layer_pitches,
         start_yaw=view_plan.start_yaw,
         yaw_span=view_plan.yaw_span,
+        layers=[
+            {
+                "pitch": layer.pitch,
+                "views": layer.views,
+                "start_yaw": layer.start_yaw,
+                "yaw_span": layer.yaw_span,
+            }
+            for layer in view_plan.resolved_layers
+        ]
+        if view_plan.layers is not None
+        else None,
     )
 
     source_crop = _foreground_crop(masks)

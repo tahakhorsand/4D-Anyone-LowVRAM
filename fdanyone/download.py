@@ -1,11 +1,3 @@
-"""Download the published 4DAnyone assets from Hugging Face.
-
-Missing model checkpoints and bundled example clips are fetched automatically
-when inference needs them; the scripts under ``scripts/`` pre-fetch the same
-files. SMPL-X is licensed separately, so first-run inference starts its
-interactive installer only when a terminal is available.
-"""
-
 from __future__ import annotations
 
 import getpass
@@ -43,7 +35,6 @@ SMPLX_HOME = "https://smpl-x.is.tue.mpg.de/"
 SMPLX_DOWNLOAD_URL = "https://download.is.tue.mpg.de/download.php?domain=smplx&sfile=models_smplx_v1_1.zip"
 SMPLX_ARCHIVE_MEMBER = ("models", "smplx", "SMPLX_NEUTRAL.npz")
 
-
 def _snapshot(
     allow_patterns: list[str],
     local_dir: Path,
@@ -68,7 +59,6 @@ def _snapshot(
             f"Could not download {repo_id}@{revision}. Check the network connection and Hugging Face access."
         ) from exc
 
-
 def ensure_foreground_model(model_dir: str | Path = "models") -> Path:
     root = Path(model_dir).expanduser().resolve() / BIREFNET_DIR
     missing = [relative for relative in BIREFNET_FILES if not (root / relative).is_file()]
@@ -82,7 +72,6 @@ def ensure_foreground_model(model_dir: str | Path = "models") -> Path:
         )
     return root
 
-
 def require_gvhmr_checkout(gvhmr_root: str | Path) -> Path:
     root = Path(gvhmr_root).expanduser().resolve()
     if not (root / "hmr4d/__init__.py").is_file():
@@ -90,7 +79,6 @@ def require_gvhmr_checkout(gvhmr_root: str | Path) -> Path:
             f"GVHMR is not initialized at {root}. Run `git submodule update --init third_party/GVHMR` first."
         )
     return root
-
 
 def _ensure_link(source: Path, destination: Path) -> None:
     source = source.expanduser().resolve()
@@ -112,7 +100,6 @@ def _ensure_link(source: Path, destination: Path) -> None:
     relative = os.path.relpath(source, start=destination.parent)
     destination.symlink_to(relative)
 
-
 def create_classic_gvhmr_links(
     model_dir: str | Path = "models",
     gvhmr_root: str | Path = "third_party/GVHMR",
@@ -120,7 +107,6 @@ def create_classic_gvhmr_links(
     require_models: bool = True,
     require_smplx: bool = True,
 ) -> Path:
-    """Create the ignored compatibility links expected by upstream GVHMR."""
 
     root = require_gvhmr_checkout(gvhmr_root)
     models = Path(model_dir).expanduser().resolve()
@@ -135,28 +121,23 @@ def create_classic_gvhmr_links(
         _ensure_link(source, root / target)
     return root
 
-
 def ensure_models(
     model_dir: str | Path = "models",
     gvhmr_root: str | Path = "third_party/GVHMR",
 ) -> Path:
-    """Download any missing published model file and refresh the GVHMR links."""
 
     require_gvhmr_checkout(gvhmr_root)
     models = Path(model_dir).expanduser().resolve()
     missing = [relative for relative in MODEL_FILES if not (models / relative).is_file()]
     if missing:
         LOGGER.info("Downloading %d model files from %s (first run only)", len(missing), HF_REPO_ID)
-        # Repository paths match the local layout, so download straight into
-        # place; huggingface_hub stages and resumes partial files itself.
+
         _snapshot(missing, models)
     ensure_foreground_model(models)
     create_classic_gvhmr_links(models, gvhmr_root, require_smplx=False)
     return models
 
-
 def ensure_perceptual_vgg19(model_dir: str | Path = "models") -> Path:
-    """Download only the optional VGG-19 reconstruction asset when missing."""
 
     models = Path(model_dir).expanduser().resolve()
     destination = models / PERCEPTUAL_VGG19
@@ -165,12 +146,10 @@ def ensure_perceptual_vgg19(model_dir: str | Path = "models") -> Path:
         _snapshot([PERCEPTUAL_VGG19], models)
     return resolve_perceptual_vgg19(models)
 
-
 def download_model(
     model_dir: str = "models",
     gvhmr_root: str = "third_party/GVHMR",
 ) -> dict[str, str]:
-    """Download the published model checkpoints."""
 
     models = ensure_models(model_dir, gvhmr_root)
     return {
@@ -179,16 +158,13 @@ def download_model(
         "foreground_revision": BIREFNET_REVISION,
     }
 
-
 def download_example(data_dir: str = "data") -> dict[str, str]:
-    """Download the bundled example clips."""
 
     data = Path(data_dir).expanduser().resolve()
     destinations = {relative: data / Path(relative).relative_to("data") for relative in EXAMPLE_FILES}
     missing = [relative for relative, destination in destinations.items() if not destination.is_file()]
     if missing:
-        # Repository paths carry a leading ``data/`` prefix while --data_dir is
-        # the local root itself, so stage the snapshot and move each file.
+
         data.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix=".download-", dir=data) as temporary:
             staging = Path(temporary)
@@ -199,9 +175,7 @@ def download_example(data_dir: str = "data") -> dict[str, str]:
                 (staging / relative).replace(destination)
     return {"examples": str(data / "source/pexels"), "revision": HF_REVISION}
 
-
 def ensure_example_video(video_path: str | Path) -> Path:
-    """Fetch a bundled example clip when its expected file is missing."""
 
     path = Path(video_path).expanduser()
     if path.is_file():
@@ -211,15 +185,12 @@ def ensure_example_video(video_path: str | Path) -> Path:
         raise AssetError(f"Input video does not exist: {path.resolve()}")
     LOGGER.info("Downloading the bundled example clip %s", path.name)
     path.parent.mkdir(parents=True, exist_ok=True)
-    # Stage beside the destination so the final rename stays on one filesystem.
-    # Each invocation owns its staging directory. Concurrent first-use downloads
-    # must not move or remove another invocation's files.
+
     with tempfile.TemporaryDirectory(prefix=".download-", dir=path.parent) as temporary:
         staging = Path(temporary)
         _snapshot(matches[:1], staging)
         (staging / matches[0]).replace(path)
     return path
-
 
 def _parse_interactive_path(value: str) -> Path:
     try:
@@ -232,7 +203,6 @@ def _parse_interactive_path(value: str) -> Path:
     if os.name == "nt" and len(path) >= 2 and path[0] == path[-1] and path[0] in "'\"":
         path = path[1:-1]
     return Path(path).expanduser()
-
 
 def _copy_model_from_source(source: Path, destination: Path) -> None:
     if source.name == "SMPLX_NEUTRAL.npz":
@@ -258,13 +228,11 @@ def _copy_model_from_source(source: Path, destination: Path) -> None:
         return
     raise AssetError("Select models_smplx_v1_1.zip or SMPLX_NEUTRAL.npz.")
 
-
 def install_smplx(
     source_path: str | Path,
     model_dir: str | Path = "models",
     gvhmr_root: str | Path = "third_party/GVHMR",
 ) -> Path:
-    """Install a user-provided official ZIP or neutral NPZ."""
 
     source = Path(source_path).expanduser().resolve()
     if not source.is_file():
@@ -280,7 +248,6 @@ def install_smplx(
         temporary.unlink(missing_ok=True)
     create_classic_gvhmr_links(model_dir, gvhmr_root, require_models=False, require_smplx=True)
     return target
-
 
 def _download_official(username: str, password: str, destination: Path) -> None:
     payload = urllib.parse.urlencode({"username": username, "password": password}).encode()
@@ -300,7 +267,6 @@ def _download_official(username: str, password: str, destination: Path) -> None:
             "The SMPL-X website did not return a ZIP archive. Check the account, license acceptance, or website."
         )
 
-
 def _prompt_for_archive(model_dir: str, gvhmr_root: str) -> dict[str, str] | None:
     print(f"Download models_smplx_v1_1.zip from:\n  {SMPLX_DOWNLOAD_URL}")
     while True:
@@ -318,13 +284,11 @@ def _prompt_for_archive(model_dir: str, gvhmr_root: str) -> dict[str, str] | Non
             continue
         return {"installed": str(installed)}
 
-
 def download_smplx(
     archive_path: str | None = None,
     model_dir: str = "models",
     gvhmr_root: str = "third_party/GVHMR",
 ) -> dict[str, str] | None:
-    """Install the separately licensed SMPL-X neutral body model."""
 
     target = Path(model_dir).expanduser().resolve() / SMPLX_MODEL
     if target.is_file():
@@ -354,12 +318,10 @@ def download_smplx(
                     return {"installed": str(installed)}
     return _prompt_for_archive(model_dir, gvhmr_root)
 
-
 def ensure_smplx(
     model_dir: str | Path = "models",
     gvhmr_root: str | Path = "third_party/GVHMR",
 ) -> Path:
-    """Install SMPL-X interactively on first use, without blocking jobs."""
 
     require_gvhmr_checkout(gvhmr_root)
     target = Path(model_dir).expanduser().resolve() / SMPLX_MODEL

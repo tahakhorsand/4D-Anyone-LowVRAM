@@ -1,5 +1,3 @@
-"""GPU-free gateway; private Unix connections own the registered scene routes."""
-
 import asyncio
 import html
 import json
@@ -27,7 +25,6 @@ from fdanyone.errors import ConfigurationError
 
 from .shared import PROTOCOL, WS_OPTIONS, validate_label
 
-
 @dataclass
 class Scene:
     label: str
@@ -35,7 +32,6 @@ class Scene:
     title: str = ""
     ready: bool = False
     connections: set = field(default_factory=set)
-
 
 class Gateway:
     def __init__(self, directory, host, port, *, idle_seconds=20):
@@ -85,7 +81,7 @@ class Gateway:
             scene.ready = True
             writer.write(b'{"ready":true}\n')
             await writer.drain()
-            await reader.read(1)  # The connection is the lease, including SIGKILL cleanup.
+            await reader.read(1)
         except (ConfigurationError, ValueError, TypeError, AttributeError, TimeoutError) as exc:
             with suppress(OSError):
                 writer.write(json.dumps(dict(error=str(exc), retry=self.closing)).encode() + b"\n")
@@ -117,7 +113,7 @@ class Gateway:
 
     @asynccontextmanager
     async def lifespan(self, app):
-        # Only a process holding the public TCP socket may replace a stale control socket.
+
         with suppress(FileNotFoundError):
             self.control.unlink()
         control = await asyncio.start_unix_server(self.register, path=str(self.control), limit=8192)
@@ -133,7 +129,7 @@ class Gateway:
             for client in clients:
                 client.cancel()
             await asyncio.gather(idle, *clients, return_exceptions=True)
-            # Python 3.12+ also waits for accepted connections: close the leases first.
+
             await control.wait_closed()
             with suppress(FileNotFoundError):
                 current = self.control.lstat()
@@ -184,7 +180,7 @@ class Gateway:
         return FileResponse(Path(__file__).parents[2] / "space/assets" / name, media_type="font/woff2")
 
     async def redirect(self, request):
-        # A relative redirect also works when a reverse proxy adds a URL prefix.
+
         return RedirectResponse(
             request.url.path.rsplit("/", 1)[-1] + "/" + ("?" + request.url.query if request.url.query else "")
         )
@@ -297,7 +293,6 @@ class Gateway:
             ],
         )
 
-
 def main():
     directory, host, port, descriptor = sys.argv[1:]
     gateway = Gateway(directory, host, int(port))
@@ -305,7 +300,6 @@ def main():
     gateway.server = uvicorn.Server(config)
     with socket.socket(fileno=int(descriptor)) as listener:
         gateway.server.run(sockets=[listener])
-
 
 if __name__ == "__main__":
     main()

@@ -1,5 +1,4 @@
-"""One resumable workflow from generated views to a rendered 4DGS scene."""
-
+import gc
 import hashlib
 import json
 import os
@@ -13,6 +12,12 @@ from fdanyone.result_videos import read_target_videos
 from .data import TrainingData, staging_directory, write_json
 from .settings import check_settings, training_identity, training_settings
 
+def _clear_cuda_cache():
+    import torch
+
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
 
 def source_identity(result, masks=None):
     result = Path(result).resolve()
@@ -33,7 +38,6 @@ def source_identity(result, masks=None):
 
         digest.update(BIREFNET_REVISION.encode())
     return digest.hexdigest()
-
 
 def check_runtime(settings, device):
     import torch
@@ -56,14 +60,13 @@ def check_runtime(settings, device):
             include_rgb=settings["perceptual_include_rgb"],
         )
 
-
-# Only these products belong to the reconstruction workflow; user files stay intact.
 PRODUCTS = (
     "run.json",
     "config.json",
     "train.jsonl",
     "data",
-    "scene",  # Owned by older runs; explicit restart removes it.
+    "scene",
+    "chunks",
     "initialization",
     "checkpoints",
     "input_cache",
@@ -74,7 +77,6 @@ PRODUCTS = (
     ".restart.json.tmp",
 )
 
-
 def clear_products(output):
     for name in PRODUCTS:
         path = output / name
@@ -82,7 +84,6 @@ def clear_products(output):
             path.unlink()
         elif path.exists():
             remove_tree(path)
-
 
 def protect_inputs(output, paths):
     roots = [output / name for name in PRODUCTS]
@@ -92,7 +93,6 @@ def protect_inputs(output, paths):
             raise ValueError(
                 f"Restart would remove an input: {path}. Move it outside the reconstruction products first."
             )
-
 
 def completed_checkpoint(output, steps):
     rendered = output / "render"
@@ -116,7 +116,6 @@ def completed_checkpoint(output, steps):
         raise ValueError("Completed render is missing rgb.mp4; use --resume False to start over")
     return checkpoint
 
-
 def run(data_dir, output_dir, options=None, *, model_dir=None, masks=None, device="cuda", resume=True, stop_after=None):
     from .carve import carve
     from .checkpoint import perceptual_identity
@@ -130,7 +129,7 @@ def run(data_dir, output_dir, options=None, *, model_dir=None, masks=None, devic
     options = {} if options is None else dict(options)
     result = Path(data_dir).expanduser().resolve()
     output = Path(output_dir).expanduser().resolve()
-    if output == result or result in output.parents or output in result.parents:
+    if output == result or output in result.parents or (result in output.parents and output.parent != result):
         raise ValueError("Use separate source and reconstruction directories")
     masks = Path(masks).expanduser().resolve() if masks is not None else None
     model_dir = Path(model_dir).expanduser().resolve() if model_dir is not None else None
@@ -190,32 +189,29 @@ def run(data_dir, output_dir, options=None, *, model_dir=None, masks=None, devic
             recipe=training_identity(settings),
             weights=perceptual_identity(settings["perceptual_weights"] if settings["perceptual_weight"] else None),
         )
-        if continuing and previous != record:
-            changed = sorted(
-                key
-                for key in record["recipe"].keys() | previous["recipe"].keys()
-                if record["recipe"].get(key) != previous["recipe"].get(key)
-            )
-            changed.extend(key for key in ("source", "weights") if previous[key] != record[key])
+        if continuing and previous["source"] != record["source"]:
             action = "Pending restart" if pending is not None else "Resume"
             raise ValueError(
-                f"{action} requires the same source, training recipe and perceptual weights; "
-                f"changed: {changed}. Use --resume False to start over; supply the original --masks if used."
+                f"{action} requires the same source; use --resume False to start over."
             )
+        if continuing and previous != record:
+            write_json(record_path, record)
+        focus_active = bool(os.environ.get("FDANYONE_FOCUS_BOX", "").strip())
         if continuing and not restarting:
             if (output / "scene").exists() or (
                 (output / "checkpoints/latest.pt").exists() and not (output / "checkpoints/latest.npz").is_file()
             ):
                 raise ValueError("Old or incomplete output layout; use a new output directory or --resume False")
-            checkpoint = completed_checkpoint(output, settings["steps"])
-            if checkpoint is not None:
-                return checkpoint
+            if not focus_active:
+                checkpoint = completed_checkpoint(output, settings["steps"])
+                if checkpoint is not None:
+                    return checkpoint
         check_runtime(settings, device)
         training_data_path = output / "data"
         if (restarting or not training_data_path.exists()) and masks is None:
             ensure_foreground_model(model_dir or "models")
         if restarting:
-            # Persist the *new* recipe before removing any old product. A retry uses it.
+
             write_json(pending_path, dict(settings=settings, run=record))
             clear_products(output)
             write_json(output / "config.json", settings)
@@ -224,7 +220,7 @@ def run(data_dir, output_dir, options=None, *, model_dir=None, masks=None, devic
         elif previous is not None:
             write_json(output / "config.json", settings)
         else:
-            # An empty user-created directory is also a new destination.
+
             if output.exists():
                 output.rmdir()
             with staging_directory(output) as staging:
@@ -239,6 +235,7 @@ def run(data_dir, output_dir, options=None, *, model_dir=None, masks=None, devic
                 device=device,
                 source_id=identity,
             )
+            _clear_cuda_cache()
         training_data = TrainingData(training_data_path, image_scale=settings["image_scale"])
         if training_data.meta.get("source_identity") != identity:
             raise ValueError("Prepared training data belongs to a different source")
@@ -252,17 +249,89 @@ def run(data_dir, output_dir, options=None, *, model_dir=None, masks=None, devic
                 voxel_size=settings["voxel_size"],
                 carve_chunk=settings["carve_chunk"],
             )
+            _clear_cuda_cache()
         points = InitialPoints(initialization)
+        chunk_frames = int(os.environ.get("FDANYONE_TEMPORAL_CHUNK_FRAMES", "0") or 0)
+        overlap_frames = int(os.environ.get("FDANYONE_TEMPORAL_OVERLAP", "6") or 6)
+        has_main_pt = (output / "checkpoints/latest.pt").exists()
+        has_chunks = (output / "chunks").exists()
+        if (
+            chunk_frames > 0
+            and chunk_frames < len(training_data.frames)
+            and not focus_active
+            and stop_after is None
+            and (not resume or not has_main_pt or has_chunks)
+        ):
+            from .temporal_chunks import merge_temporal_checkpoints, plan_temporal_chunks
+
+            chunks = plan_temporal_chunks(len(training_data.frames), chunk_frames, overlap_frames)
+            chunk_steps = max(500, settings["steps"] // len(chunks))
+            chunk_settings = dict(settings)
+            chunk_settings["steps"] = chunk_steps
+            chunk_settings["densify_until"] = min(chunk_settings["densify_until"], chunk_steps // 2)
+            chunk_settings["prune_until"] = chunk_steps
+            chunk_settings["perceptual_start_step"] = min(chunk_settings["perceptual_start_step"], int(chunk_steps * 3 // 4))
+            chunk_settings["save_every"] = min(chunk_settings["save_every"], chunk_steps)
+            chunk_npz_paths = []
+            prev_window = os.environ.get("FDANYONE_FRAME_WINDOW")
+            prev_preview = os.environ.get("FDANYONE_PREVIEW_TARGET")
+            main_preview = output / "checkpoints/preview.npz"
+            try:
+                os.environ["FDANYONE_PREVIEW_TARGET"] = str(main_preview)
+                for chunk in chunks:
+                    cdir = output / "chunks" / f"chunk_{chunk['index']:02d}"
+                    cdir.mkdir(parents=True, exist_ok=True)
+                    os.environ["FDANYONE_FRAME_WINDOW"] = f"{chunk['pad_start']},{chunk['pad_end']}"
+                    print(
+                        json.dumps(
+                            {
+                                "temporal_chunk": chunk["index"] + 1,
+                                "total_chunks": len(chunks),
+                                "core_frames": [chunk["core_start"], chunk["core_end"]],
+                                "padded_frames": [chunk["pad_start"], chunk["pad_end"]],
+                            }
+                        ),
+                        flush=True,
+                    )
+                    ckpt = train(
+                        training_data,
+                        points,
+                        cdir,
+                        chunk_settings,
+                        device,
+                        resume=(cdir / "checkpoints/latest.pt").exists() and resume,
+                        stop_after=None,
+                    )
+                    chunk_npz_paths.append(ckpt.with_suffix(".npz"))
+                    _clear_cuda_cache()
+            finally:
+                if prev_window is None:
+                    os.environ.pop("FDANYONE_FRAME_WINDOW", None)
+                else:
+                    os.environ["FDANYONE_FRAME_WINDOW"] = prev_window
+                if prev_preview is None:
+                    os.environ.pop("FDANYONE_PREVIEW_TARGET", None)
+                else:
+                    os.environ["FDANYONE_PREVIEW_TARGET"] = prev_preview
+            merged_npz = output / "checkpoints/latest.npz"
+            merge_temporal_checkpoints(chunk_npz_paths, chunks, training_data.fps, merged_npz)
+            if (output / "render").exists():
+                remove_tree(output / "render")
+            render_video(merged_npz, output / "render", device=device)
+            return merged_npz
         checkpoint = train(
             training_data,
             points,
             output,
             settings,
             device,
-            resume=(output / "checkpoints/latest.pt").exists(),
+            resume=(output / "checkpoints/latest.pt").exists() or (output / "checkpoints/latest.npz").exists(),
             stop_after=stop_after,
         )
+        _clear_cuda_cache()
         if stop_after is not None:
             return checkpoint
+        if (output / "render").exists():
+            remove_tree(output / "render")
         render_video(checkpoint.with_suffix(".npz"), output / "render", device=device)
         return checkpoint

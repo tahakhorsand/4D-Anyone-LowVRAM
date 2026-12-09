@@ -1,5 +1,3 @@
-"""Bounded console output and two-stage progress from the ordinary CLI run."""
-
 from __future__ import annotations
 
 import codecs
@@ -7,16 +5,14 @@ import re
 from collections import deque
 from pathlib import Path
 
-MAX_LOG_BYTES = 64 * 1024
-MAX_READ_BYTES = 128 * 1024
-MAX_LOG_LINES = 500
+MAX_LOG_BYTES = 256 * 1024
+MAX_READ_BYTES = 512 * 1024
+MAX_LOG_LINES = 1000
 ANSI = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\))")
 COUNTER = re.compile(r"^([^:]+):\s*\d+%.*?\|\s*(\d+)/(\d+)\s+\[")
 DISTRIBUTED_STEP = re.compile(r"Completed target denoising step (\d+)/(\d+)")
 
-
 class ConsoleTail:
-    """Read appended bytes, retaining terminal carriage-return behavior."""
 
     def __init__(self):
         self.offset = 0
@@ -37,7 +33,7 @@ class ConsoleTail:
                 return self.text
             with path.open("rb") as stream:
                 if stat.st_size - self.offset > MAX_READ_BYTES:
-                    # A browser joining a long run needs the latest output.
+
                     self.offset = max(0, stat.st_size - MAX_READ_BYTES)
                     self.lines.clear()
                     self.line = self.escape = ""
@@ -54,19 +50,22 @@ class ConsoleTail:
         last_escape = text.rfind("\x1b")
         if last_escape >= 0 and not ANSI.fullmatch(text[last_escape:]) and not ANSI.match(text[last_escape:]):
             self.escape, text = text[last_escape:][-256:], text[:last_escape]
-        for fragment in re.split(r"([\r\n\b])", ANSI.sub("", text)):
-            if fragment in {"\r", "\n"}:
-                observe(self.line)
-                if fragment == "\n":
-                    self.lines.append(self.line)
+        text = re.sub(r"\r+\n", "\n", text)
+        for fragment in re.split(r"([\r\n\b])", text):
+            if fragment == "\n":
+                observe(ANSI.sub("", self.line))
+                self.lines.append(self.line)
+                self.line = ""
+            elif fragment == "\r":
+                observe(ANSI.sub("", self.line))
                 self.line = ""
             elif fragment == "\b":
                 self.line = self.line[:-1]
             else:
-                fragment = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", fragment)
+                fragment = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1a\x1c-\x1f\x7f]", "", fragment)
                 self.line = (self.line + fragment)[-MAX_LOG_BYTES:]
-        observe(self.line)
-        # Bound server memory as well as each browser update.
+        observe(ANSI.sub("", self.line))
+
         size = len(self.line)
         for line in reversed(self.lines):
             size += len(line) + 1
@@ -78,14 +77,7 @@ class ConsoleTail:
     def text(self) -> str:
         return "\n".join([*self.lines, self.line]).rstrip("\n")[-MAX_LOG_BYTES:]
 
-
 class RunMonitor:
-    """Progress advances on stage events and completed work, never on a timer.
-
-    Segment positions represent pipeline milestones, not elapsed-time estimates.
-    Actual frame/batch/denoising counters are shown in the accompanying detail.
-    Unknown-duration preparation and saving retain their milestone position.
-    """
 
     def __init__(self):
         self.console = ConsoleTail()
@@ -151,7 +143,11 @@ class RunMonitor:
             self.advance(0, 0.88, "Recovering 3D Motion")
         elif "Reusing GVHMR motion from " in line:
             self.advance(0, 0.95, "Reusing Recovered Motion")
-        elif "Publishing target camera " in line:
+        elif (
+            "Publishing target camera " in line
+            or "Decoding target camera " in line
+            or "Writing target video " in line
+        ):
             self.advance(1, 0.90, "Encoding And Saving Videos")
 
     def payload(self, *, token, name, state, message, elapsed, log_path=None, stopping=False) -> dict:
@@ -179,10 +175,8 @@ class RunMonitor:
             "log": self.console.text,
         }
 
-
 def preparing_monitor() -> dict:
     return RunMonitor().payload(token="preparing", name="", state="starting", message="", elapsed=None)
-
 
 MONITOR_HTML = """
 <section class="run-monitor" aria-label="Inference Progress" hidden>
@@ -212,4 +206,4 @@ MONITOR_HTML = """
 </section>
 """
 
-MONITOR_JS = Path(__file__).with_name("assets").joinpath("monitor.js").read_text()
+MONITOR_JS = Path(__file__).with_name("assets").joinpath("monitor.js").read_text(encoding="utf-8")

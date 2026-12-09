@@ -1,6 +1,5 @@
 import {fetchCached} from './media_cache.js';
 
-// Keep compressed media across scrolls; only visible cards own native decoders.
 export function createVideoCache({maxBytes = 64 * 1024 * 1024, concurrency = 3} = {}) {
     const entries = new Map();
     let warm = new Set(), active = 0, sequence = 0, disposed = false;
@@ -53,7 +52,7 @@ export function createVideoCache({maxBytes = 64 * 1024 * 1024, concurrency = 3} 
         if (!entry) {
             let resolve, reject;
             const ready = new Promise((yes, no) => { resolve = yes; reject = no; });
-            ready.catch(() => {}); // Consumers still receive the original rejection.
+            ready.catch(() => {});
             entry = {address, ready, resolve, reject, abort: new AbortController(),
                 users: 0, bytes: 0, url: null, state: 'queued', priority, used: ++sequence};
             entries.set(address, entry);
@@ -85,7 +84,7 @@ export function createVideoCache({maxBytes = 64 * 1024 * 1024, concurrency = 3} 
             for (const entry of entries.values()) {
                 if (!entry.users && !warm.has(entry.address) && entry.state !== 'ready') remove(entry);
             }
-            // Do not repeatedly reload nearby clips evicted by the byte budget.
+
             for (const address of addresses) if (!previous.has(address) || entries.has(address)) ensure(address, 0);
             trim();
             pump();

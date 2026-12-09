@@ -1,9 +1,9 @@
-"""Single-owner playback with one image awaiting browser presentation at a time."""
-
 import asyncio
 import json
 import math
+import os
 import struct
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager, suppress
@@ -19,23 +19,20 @@ from starlette.websockets import WebSocketDisconnect
 
 from .camera import orbit_camera
 
-
 def integer(value, low, high):
     if type(value) is not int or not low <= value <= high:
         raise ValueError(f"Expected an integer in [{low}, {high}]")
     return value
 
-
 def viewport_resolution(viewport, native_height):
     width = integer(viewport["width"], 1, 16384)
     height = integer(viewport["height"], 1, 16384)
     aspect = width / height
-    # Preserve native vertical sampling; expand the horizontal field of view.
+
     out_height = float(native_height)
     out_width = out_height * aspect
     scale = min(1.0, 8192 / max(out_width, out_height), math.sqrt(8_388_608 / (out_width * out_height)))
     return max(1, math.floor(out_width * scale)), max(1, math.floor(out_height * scale))
-
 
 def validate_request(data, frames, render_width, render_height, *, fit_viewport=False):
     seq = integer(data["seq"], 0, 2**53 - 1)
@@ -52,7 +49,6 @@ def validate_request(data, frames, render_width, render_height, *, fit_viewport=
         render_width, render_height = viewport_resolution(viewport, render_height)
     camera = orbit_camera(data["camera"], render_width, render_height)
     return dict(seq=seq, epoch=epoch, frame=frame, camera=camera, quality=quality, background=background, layers=layers)
-
 
 class Session:
     def __init__(self):
@@ -73,7 +69,6 @@ class Session:
         if type(seq) is int and seq == self.awaiting:
             self.ack.set()
 
-
 def create_app(
     model=None,
     *,
@@ -84,6 +79,7 @@ def create_app(
     max_fps=30,
     ground_grid=True,
     renderer_factory=None,
+    watch=False,
 ):
     if (width is None) != (height is None):
         raise ValueError("Specify both width and height, or use the original checkpoint resolution")
@@ -97,28 +93,111 @@ def create_app(
     gpu = ThreadPoolExecutor(max_workers=1, thread_name_prefix="4dgs-render")
     encoder = ThreadPoolExecutor(max_workers=1, thread_name_prefix="4dgs-encode")
     owner = None
+    active_ws = None
+    last_view_request = None
     renderer = None
+    watch_task = None
+    last_mtime_ns = 0
+
+    def watch_candidate():
+        if model is None or not watch:
+            return None
+        base = Path(model)
+        candidates = []
+        for name in ("latest.npz", "preview.npz"):
+            candidate = base.with_name(name)
+            if candidate.is_file():
+                try:
+                    candidates.append((candidate.stat().st_mtime_ns, candidate))
+                except OSError:
+                    pass
+        if candidates:
+            candidates.sort(key=lambda item: item[0], reverse=True)
+            return candidates[0]
+        if base.is_file():
+            try:
+                return (base.stat().st_mtime_ns, base)
+            except OSError:
+                return None
+        return None
 
     def initialize():
-        nonlocal renderer
+        nonlocal renderer, last_mtime_ns
         if renderer_factory is not None:
             renderer = renderer_factory()
         else:
             from .renderer import Renderer
 
-            renderer = Renderer(model, device, title, ground_grid=ground_grid)
+            selected = watch_candidate()
+            initial_path = selected[1] if selected else model
+            if selected:
+                last_mtime_ns = selected[0]
+            renderer = Renderer(initial_path, device, title, ground_grid=ground_grid, ram_backed=bool(watch))
         renderer.metadata["render_width"] = integer(width or renderer.metadata["width"], 1, 8192)
         renderer.metadata["render_height"] = integer(height or renderer.metadata["height"], 1, 8192)
         renderer.metadata["render_mode"] = "viewport" if width is None else "fixed"
+        renderer.metadata["live"] = bool(watch)
         warm = dict(camera=orbit_camera(renderer.metadata["camera"], 128, 128), frame=0, background="black")
         renderer.image(warm)
 
+    async def watch_loop():
+        nonlocal last_mtime_ns
+        loop = asyncio.get_running_loop()
+        while True:
+            await asyncio.sleep(1.0)
+            selected = watch_candidate()
+            if selected is None or renderer is None:
+                continue
+            mtime_ns, path = selected
+            if mtime_ns <= last_mtime_ns:
+                continue
+            try:
+                step, points = await loop.run_in_executor(gpu, renderer.reload, path)
+            except Exception:
+                continue
+            last_mtime_ns = mtime_ns
+            if active_ws is not None:
+                with suppress(Exception):
+                    await active_ws.send_json(dict(type="live_status", step=step, points=points))
+
     @asynccontextmanager
     async def lifespan(app):
+        nonlocal watch_task
+        parent_raw = os.environ.get("FDANYONE_PARENT_PID")
+        stop_watchdog = threading.Event()
+        if parent_raw and parent_raw.isdigit():
+            parent_pid = int(parent_raw)
+
+            def _watch_parent():
+                while not stop_watchdog.wait(2.0):
+                    if os.name == "nt":
+                        import ctypes
+
+                        handle = ctypes.windll.kernel32.OpenProcess(0x100000, False, parent_pid)
+                        if not handle:
+                            os._exit(0)
+                        wait_rc = ctypes.windll.kernel32.WaitForSingleObject(handle, 0)
+                        ctypes.windll.kernel32.CloseHandle(handle)
+                        if wait_rc == 0:
+                            os._exit(0)
+                    else:
+                        try:
+                            os.kill(parent_pid, 0)
+                        except OSError:
+                            os._exit(0)
+
+            threading.Thread(target=_watch_parent, daemon=True).start()
         try:
             await asyncio.get_running_loop().run_in_executor(gpu, initialize)
+            if watch and renderer_factory is None:
+                watch_task = asyncio.create_task(watch_loop())
             yield
         finally:
+            stop_watchdog.set()
+            if watch_task is not None:
+                watch_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await watch_task
             gpu.shutdown(wait=True, cancel_futures=True)
             encoder.shutdown(wait=True, cancel_futures=True)
 
@@ -135,7 +214,7 @@ def create_app(
         return JSONResponse({"ready": renderer is not None, "busy": owner is not None})
 
     async def socket(ws):
-        nonlocal owner
+        nonlocal owner, active_ws, last_view_request
         origin = ws.headers.get("origin")
         if origin and urlsplit(origin).netloc.lower() != ws.headers.get("host", "").lower():
             await ws.close(code=1008)
@@ -147,14 +226,14 @@ def create_app(
             return
         session = Session()
         owner = session
+        active_ws = ws
         task = receiving = None
         loop = asyncio.get_running_loop()
 
         async def receive():
+            nonlocal last_view_request
             while True:
-                text = (
-                    await ws.receive_text()
-                )  # Uvicorn protocol ping/pong detects dead connections, including idle tabs.
+                text = await ws.receive_text()
                 if len(text) > 16384:
                     raise ValueError("Message is too large")
                 data = json.loads(text)
@@ -166,6 +245,7 @@ def create_app(
                         renderer.metadata["render_height"],
                         fit_viewport=width is None,
                     )
+                    last_view_request = request
                     session.submit(request)
                 elif data["type"] == "ack":
                     session.acknowledge(data.get("seq"))
@@ -183,7 +263,7 @@ def create_app(
                 session.changed.clear()
                 last = time.perf_counter()
                 pixels, stats = await loop.run_in_executor(gpu, renderer.image, request)
-                # A completed camera frame is useful while dragging. Old seek epochs are not.
+
                 if session.pending and session.pending["epoch"] != request["epoch"]:
                     continue
                 image, encode_ms, descriptor = await loop.run_in_executor(
@@ -205,7 +285,7 @@ def create_app(
                 session.ack.clear()
                 session.awaiting = request["seq"]
                 await asyncio.wait_for(ws.send_bytes(struct.pack("!I", len(encoded)) + encoded + image), timeout=10)
-                # ACK is sent only after decode and canvas paint (or explicit stale-frame discard).
+
                 await asyncio.wait_for(session.ack.wait(), timeout=10)
 
         async def report_error(message):
@@ -229,13 +309,15 @@ def create_app(
             logging.exception("4DGS rendering failed")
             await report_error("Rendering failed. See the server log, then reconnect.")
         finally:
-            # Release synchronously: ASGI cancellation may interrupt any cleanup await.
             if owner is session:
                 owner = None
+            if active_ws is ws:
+                active_ws = None
+                last_view_request = None
             running = [job for job in (task, receiving) if job is not None]
             for job in running:
                 job.cancel()
-            # Do not let ASGI level-cancellation interrupt child-task cleanup.
+
             with anyio.CancelScope(shield=True):
                 await asyncio.gather(*running, return_exceptions=True)
                 with suppress(RuntimeError, WebSocketDisconnect, TimeoutError):

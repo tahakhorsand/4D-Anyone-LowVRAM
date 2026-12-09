@@ -1,10 +1,3 @@
-"""Nerfstudio dataset export and reconstruction helpers.
-
-Exports stay lazy so the training plugin can run inside Nerfstudio's own
-environment without importing the separate 4DAnyone inference dependency
-closure.
-"""
-
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
@@ -20,7 +13,6 @@ __all__ = [
     "camera_to_nerfstudio",
     "export_nerfstudio",
 ]
-
 
 def __getattr__(name: str):
     if name == "camera_to_nerfstudio":

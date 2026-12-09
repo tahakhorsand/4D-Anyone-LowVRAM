@@ -1,18 +1,4 @@
-"""Minimal MHR70/Goliath40 conditioning schema.
-
-The exact keypoint names/order and no-finger link closure were extracted from
-``facebookresearch/sapiens2`` revision
-``0e51c12d7c7257d88431b2d50e523a7b03004854`` and remain subject to the
-Sapiens2 License. A copy is kept at
-``third_party/licenses/SAPIENS2_LICENSE.md``. The RGB palette, per-keypoint
-color policy, and renderer implementation are original 4DAnyone material
-licensed under Apache-2.0.
-"""
-
 from __future__ import annotations
-
-# The exact names/order below are derived from Sapiens2, Copyright (c) Meta
-# Platforms, Inc. and affiliates, under the Sapiens2 License noted above.
 
 KEYPOINT_NAMES = (
     "nose",
@@ -87,7 +73,6 @@ KEYPOINT_NAMES = (
     "neck",
 )
 
-# First-party 4DAnyone color palette, licensed under Apache-2.0.
 BLUE = (116, 192, 252)
 GREEN = (130, 186, 129)
 ORANGE = (248, 129, 81)
@@ -97,9 +82,6 @@ PINK = (229, 153, 247)
 PURPLE = (177, 151, 252)
 RED = (255, 135, 135)
 
-# The schema ids and link endpoints are Sapiens2-derived. The RGB assignments
-# are first-party 4DAnyone material.
-# (schema id, first keypoint, second keypoint, RGB, major)
 LINKS = (
     (0, 13, 11, TEAL, True),
     (1, 11, 9, TEAL, True),
@@ -143,7 +125,6 @@ LINKS = (
 
 EXTRA_KEYPOINT_IDS = frozenset(range(63, 70))
 
-
 def keypoint_color(keypoint_id: int) -> tuple[int, int, int]:
     name = KEYPOINT_NAMES[keypoint_id]
     if name == "nose" or name == "neck":
@@ -163,7 +144,6 @@ def keypoint_color(keypoint_id: int) -> tuple[int, int, int]:
     if "pinky" in name:
         return TEAL
     return TEAL if name.startswith("left-") else YELLOW if name.startswith("right-") else BLUE
-
 
 VISIBLE_KEYPOINT_IDS = (
     frozenset({index for _, first, second, _, _ in LINKS for index in (first, second)}) | EXTRA_KEYPOINT_IDS

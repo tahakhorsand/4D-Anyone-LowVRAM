@@ -1,17 +1,11 @@
-"""Project-specific errors with actionable user-facing messages."""
-
-
 class FourDAnyoneError(RuntimeError):
-    """Base class for expected pipeline failures."""
-
+    pass
 
 class ConfigurationError(FourDAnyoneError):
-    """Raised when a frozen inference contract is violated."""
-
+    pass
 
 class AssetError(FourDAnyoneError):
-    """Raised when a model or gated asset is missing or invalid."""
-
+    pass
 
 class VideoContractError(FourDAnyoneError):
-    """Raised when an input cannot provide the canonical 121-frame clip."""
+    pass

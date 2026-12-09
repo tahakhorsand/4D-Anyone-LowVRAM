@@ -1,5 +1,3 @@
-"""Dataset replay and explicit camera/time trajectories from a standalone model."""
-
 from fractions import Fraction
 from pathlib import Path
 
@@ -11,7 +9,6 @@ from .data import staging_directory, write_json
 from .losses import composite
 from .rasterizer import Camera, render
 from .trajectory import trajectory
-
 
 @torch.no_grad()
 def render_video(

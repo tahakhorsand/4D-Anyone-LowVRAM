@@ -1,5 +1,3 @@
-"""Export synchronized 4DAnyone frames as directly trainable Nerfstudio data."""
-
 from __future__ import annotations
 
 import json
@@ -26,10 +24,7 @@ from fdanyone.nerfstudio.visual_hull import (
 from fdanyone.output_directory import read_output_metadata
 from fdanyone.result_videos import read_target_videos
 
-# Nerfstudio casts mask pixels directly to bool, so soft BiRefNet predictions
-# must cross a real decision boundary before serialization.
 NERFSTUDIO_MASK_THRESHOLD = 128
-
 
 def _read_cameras(result: Path) -> dict:
     path = result / "cameras.json"
@@ -41,7 +36,6 @@ def _read_cameras(result: Path) -> dict:
         raise FourDAnyoneError("cameras.json must contain a JSON object.")
     return cameras
 
-
 def _camera_records(rig: dict) -> list[dict]:
     if not isinstance(rig, dict) or rig.get("camera_model") != "OPENCV":
         raise FourDAnyoneError("cameras.json has no supported OPENCV camera rig.")
@@ -51,7 +45,6 @@ def _camera_records(rig: dict) -> list[dict]:
     if [camera.get("camera_id") for camera in cameras if isinstance(camera, dict)] != list(range(len(cameras))):
         raise FourDAnyoneError("Camera rig must be ordered by camera ID.")
     return cameras
-
 
 def _extract_frame(video_path: Path, frame_index: int) -> np.ndarray:
     try:
@@ -73,7 +66,6 @@ def _extract_frame(video_path: Path, frame_index: int) -> np.ndarray:
         raise FourDAnyoneError(f"Video {video_path} has no frame {frame_index}.")
     return image
 
-
 def _validate_raster(image: np.ndarray, camera: dict) -> None:
     camera_id = int(camera["camera_id"])
     expected = (int(camera["image_height"]), int(camera["image_width"]), 3)
@@ -83,15 +75,7 @@ def _validate_raster(image: np.ndarray, camera: dict) -> None:
             f"expected RGB uint8 {expected}."
         )
 
-
 def _write_images(images: tuple[np.ndarray, ...], binary_masks: np.ndarray, root: Path) -> None:
-    """Write RGBA inputs so Splatfacto supervises the background through alpha.
-
-    A separate Nerfstudio ``mask_path`` excludes masked pixels from the loss. It
-    therefore does not constrain Gaussians outside the silhouette. Keeping the
-    foreground mask as alpha instead lets Splatfacto composite a fresh training
-    background and penalize stray geometry everywhere in the image.
-    """
 
     expected_shape = (len(images), *(images[0].shape[:2]))
     if binary_masks.dtype != np.bool_ or binary_masks.shape != expected_shape:
@@ -101,7 +85,6 @@ def _write_images(images: tuple[np.ndarray, ...], binary_masks: np.ndarray, root
         alpha = (binary_masks[camera_id] * 255).astype(np.uint8)[..., None]
         rgba = np.concatenate([image, alpha], axis=2)
         Image.fromarray(rgba, mode="RGBA").save(root / f"{camera_id:02d}.png", format="PNG")
-
 
 def _write_masks(masks: np.ndarray, images: tuple[np.ndarray, ...], root: Path) -> np.ndarray:
     expected_shape = (len(images), *(images[0].shape[:2]))
@@ -119,7 +102,6 @@ def _write_masks(masks: np.ndarray, images: tuple[np.ndarray, ...], root: Path) 
             raise FourDAnyoneError(f"BiRefNet found no foreground in camera {camera_id:02d}.")
         Image.fromarray((binary * 255).astype(np.uint8)).save(root / f"{camera_id:02d}.png", format="PNG")
     return binary_masks
-
 
 def _transforms(cameras: list[dict]) -> dict:
     frames = []
@@ -151,7 +133,6 @@ def _transforms(cameras: list[dict]) -> dict:
         "frames": frames,
     }
 
-
 def export_nerfstudio(
     data_dir: str,
     output_dir: str | None = None,
@@ -159,15 +140,6 @@ def export_nerfstudio(
     model_dir: str = "models",
     device: str = "cuda:0",
 ) -> dict:
-    """Export one masked multi-view timestamp and visual hull for Nerfstudio.
-
-    Args:
-        data_dir: Completed 4DAnyone output directory for one clip.
-        output_dir: Dataset directory. Defaults to data/ns_data/<clip>/frame_NNN.
-        frame_index: Synchronized frame index from 0 through 120.
-        model_dir: Model root containing (or receiving) the pinned BiRefNet files.
-        device: CUDA device used for foreground segmentation.
-    """
 
     result = Path(data_dir).expanduser().resolve()
     if not result.is_dir():

@@ -1,5 +1,3 @@
-"""Write generated videos, cameras, and run metadata into output staging."""
-
 from __future__ import annotations
 
 import json
@@ -21,7 +19,6 @@ if TYPE_CHECKING:
     from fdanyone.motion.result import MotionResult
     from fdanyone.skeleton.pipeline import Conditioning
     from fdanyone.video import ClipInfo
-
 
 def _runtime_metadata(device: str) -> dict:
     import torch
@@ -50,9 +47,7 @@ def _runtime_metadata(device: str) -> dict:
         "cuda": cuda,
     }
 
-
 def _camera_rig_payload(payload: dict, cameras: list[dict]) -> dict:
-    """Keep the final OpenCV camera rig needed by downstream tools."""
 
     records = []
     for camera in cameras:
@@ -80,9 +75,7 @@ def _camera_rig_payload(payload: dict, cameras: list[dict]) -> dict:
         "cameras": records,
     }
 
-
 def _target_cameras(payload: object, expected_count: int) -> list[dict]:
-    """Read the camera records produced by the conditioning stage."""
 
     if not isinstance(payload, dict) or payload.get("camera_model") != "OPENCV":
         raise FourDAnyoneError("Conditioning did not produce an OpenCV camera rig.")
@@ -92,7 +85,6 @@ def _target_cameras(payload: object, expected_count: int) -> list[dict]:
     if [camera.get("camera_id") for camera in cameras if isinstance(camera, dict)] != list(range(expected_count)):
         raise FourDAnyoneError("Target cameras are not in canonical order.")
     return cameras
-
 
 def write_output(
     *,
@@ -104,7 +96,6 @@ def write_output(
     model_identity: dict,
     pipeline_started: float,
 ) -> dict:
-    """Write target, skeleton, camera, and metadata artifacts into staging."""
 
     root = Path(destination).expanduser().resolve()
     attention_backend = generated.attention_backend
@@ -187,8 +178,7 @@ def write_output(
         },
         "runtime": _runtime_metadata(generated.device),
     }
-    # Staging is private. Output publication, not each JSON write, owns the
-    # commit boundary and interruption recovery.
+
     for name, payload in (
         ("cameras.json", _camera_rig_payload(camera_payload, camera_records)),
         ("metadata.json", metadata),

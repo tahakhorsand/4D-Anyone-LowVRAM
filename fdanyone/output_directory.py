@@ -1,5 +1,3 @@
-"""Output staging, reusable motion, and a single forward-only completion protocol."""
-
 from __future__ import annotations
 
 import json
@@ -20,9 +18,7 @@ LOGGER = logging.getLogger("fdanyone")
 _GENERATED = ("cameras.json", "skeletons", "videos", "metadata.json")
 _DIRECTORIES = {"gvhmr", "skeletons", "videos", ".inference"}
 
-
 def read_output_metadata(directory: str | Path) -> dict:
-    """Require the final commit marker before any reader consumes the output."""
 
     path = Path(directory) / "metadata.json"
     try:
@@ -33,15 +29,7 @@ def read_output_metadata(directory: str | Path) -> dict:
         raise FourDAnyoneError(f"Output metadata must contain a JSON object: {path}.")
     return metadata
 
-
 class OutputDirectory:
-    """Stage output under an OS lock, retaining motion and unfinished work on failure.
-
-    The private workspace records ownership and the start of publication, not
-    process liveness. A retry holding the directory lock can discard that run's
-    partial generated artifacts. Publication only moves forward, with metadata
-    last. Nothing removes published artifacts after that commit point.
-    """
 
     def __init__(self, destination: str | Path):
         self.destination = resolve_output_path(destination)
@@ -51,7 +39,6 @@ class OutputDirectory:
         self._publishing = self.working / ".publishing"
 
     def validate_available(self) -> None:
-        """Protect completed results and unrelated files before preparing a retry."""
 
         if not os.path.lexists(self.destination):
             return
@@ -77,7 +64,7 @@ class OutputDirectory:
                 raise ConfigurationError(f"Unrecognized output entry: {path}. Choose a new --output_dir.")
 
     def _prepare(self) -> None:
-        # Only a marked, interrupted publication owns artifacts outside staging.
+
         if self._publishing.is_file():
             for name in _GENERATED[:-1]:
                 path = self.destination / name
@@ -87,7 +74,7 @@ class OutputDirectory:
                     path.unlink(missing_ok=True)
         self.working.mkdir(exist_ok=True)
         self._owner.touch(exist_ok=True)
-        # Ownership survives an interruption in cleanup itself.
+
         for path in self.working.iterdir():
             if path == self._owner:
                 continue
@@ -97,7 +84,6 @@ class OutputDirectory:
                 path.unlink()
 
     def save_motion(self, motion: MotionResult) -> None:
-        """Publish the complete motion pair once, independently of generation."""
 
         if os.path.lexists(self.motion_dir):
             raise ConfigurationError(f"Motion output already exists: {self.motion_dir}.")

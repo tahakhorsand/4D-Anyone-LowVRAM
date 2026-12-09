@@ -1,11 +1,3 @@
-"""Single-node distributed target denoising.
-
-The public pipeline keeps preprocessing, RCP, and result publication in the
-primary process.  This module gives each CUDA worker one DiT replica and uses
-NCCL collectives to evaluate independent camera groups in parallel.  Every
-TCR step is fully gathered before the next routing step begins.
-"""
-
 from __future__ import annotations
 
 import json
@@ -32,9 +24,7 @@ if TYPE_CHECKING:
 
 LOGGER = logging.getLogger("fdanyone")
 
-
 class WorkerReport(TypedDict):
-    """Per-rank measurements published by a distributed denoising worker."""
 
     rank: int
     device: str
@@ -44,7 +34,6 @@ class WorkerReport(TypedDict):
     denoise_seconds: float
     peak_vram_allocated_bytes: int
     peak_vram_reserved_bytes: int
-
 
 @dataclass(frozen=True)
 class DistributedDenoiseRequest:
@@ -58,9 +47,7 @@ class DistributedDenoiseRequest:
     pose_feature_shape: tuple[int, ...]
     init_method: str
 
-
 def worker_count_for_groups(num_groups: int, max_workers: int) -> int:
-    """Use fewer workers when that balances groups without adding waves."""
 
     if num_groups <= 0 or max_workers <= 0:
         raise ValueError(f"num_groups and max_workers must be positive, got {num_groups} and {max_workers}.")
@@ -71,31 +58,24 @@ def worker_count_for_groups(num_groups: int, max_workers: int) -> int:
             return candidate
     return workers
 
-
 def select_worker_devices(devices: Sequence[str], num_groups: int) -> tuple[str, ...]:
-    """Choose the largest balanced GPU prefix that does not add a wave."""
 
     if not devices:
         raise ValueError("At least one candidate GPU is required.")
     return tuple(devices[: worker_count_for_groups(num_groups, len(devices))])
 
-
 def group_waves(groups: Sequence[CameraGroup], num_workers: int) -> tuple[StepGroups, ...]:
-    """Split one routing step into waves that fit the available workers."""
 
     if num_workers <= 0:
         raise ValueError(f"num_workers must be positive, got {num_workers}.")
     return tuple(tuple(groups[start : start + num_workers]) for start in range(0, len(groups), num_workers))
-
 
 def _free_local_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.bind(("127.0.0.1", 0))
         return int(sock.getsockname()[1])
 
-
 def _resolve_empty_workspace(path: str | Path) -> Path:
-    """Validate the caller-owned transient directory used by spawned ranks."""
 
     root = Path(path).expanduser().resolve()
     if not root.is_dir():
@@ -104,9 +84,7 @@ def _resolve_empty_workspace(path: str | Path) -> Path:
         raise ValueError(f"Distributed work_dir must be empty: {root}")
     return root
 
-
 def _write_pose_feature_file(pose_features: PoseFeatureBank, path: Path) -> tuple[int, ...]:
-    """Write precomputed target pose features to a worker-shared BF16 tensor."""
 
     import torch
 
@@ -122,10 +100,8 @@ def _write_pose_feature_file(pose_features: PoseFeatureBank, path: Path) -> tupl
     del mapped
     return shape
 
-
 @dataclass
 class _WorkerState:
-    """Per-rank CUDA workspace, with canonical latents kept on the primary CPU."""
 
     rank: int
     request: DistributedDenoiseRequest
@@ -205,7 +181,6 @@ class _WorkerState:
             self.latents.index_copy_(0, index, result.to("cpu"))
 
     def denoise(self) -> None:
-        """Run every route step, committing a complete step before TCR moves on."""
 
         import torch.distributed as dist
 
@@ -218,7 +193,6 @@ class _WorkerState:
             dist.barrier(device_ids=[self.device_index])
             if self.is_primary:
                 LOGGER.info("Completed target denoising step %d/%d", step_index + 1, len(self.request.routes))
-
 
 def _load_worker_state(rank: int, request: DistributedDenoiseRequest, denoiser: Denoiser) -> _WorkerState:
     import torch
@@ -256,7 +230,6 @@ def _load_worker_state(rank: int, request: DistributedDenoiseRequest, denoiser: 
         latent_tail=tuple(payload["initial_latents"].shape[1:]),
     )
 
-
 def _publish_worker_result(state: _WorkerState, report: WorkerReport) -> None:
     import torch
 
@@ -269,9 +242,7 @@ def _publish_worker_result(state: _WorkerState, report: WorkerReport) -> None:
         os.replace(temporary, root / "target_latents.pt")
     (root / f"rank-{state.rank}.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
 
-
 def _worker(rank: int, request: DistributedDenoiseRequest) -> None:
-    """Run one NCCL rank. Rank zero owns and publishes the canonical latents."""
 
     import torch
     import torch.distributed as dist
@@ -308,8 +279,7 @@ def _worker(rank: int, request: DistributedDenoiseRequest) -> None:
         world_size=len(request.devices),
         timeout=timedelta(minutes=30),
     )
-    # A failed worker must exit so mp.spawn can terminate its peers. Normal
-    # NCCL destruction can wait forever for collectives those peers cannot finish.
+
     state = _load_worker_state(rank, request, denoiser)
     dist.barrier(device_ids=[device_index])
     denoise_started = time.monotonic()
@@ -331,7 +301,6 @@ def _worker(rank: int, request: DistributedDenoiseRequest) -> None:
     dist.barrier(device_ids=[device_index])
     dist.destroy_process_group()
 
-
 def denoise_targets_distributed(
     *,
     checkpoint_path: str | Path,
@@ -346,7 +315,6 @@ def denoise_targets_distributed(
     work_dir: str | Path,
     devices: Sequence[str],
 ) -> tuple[Tensor, list[WorkerReport]]:
-    """Prepare shared inputs, launch NCCL workers, and return canonical latents."""
 
     import torch
     import torch.multiprocessing as mp

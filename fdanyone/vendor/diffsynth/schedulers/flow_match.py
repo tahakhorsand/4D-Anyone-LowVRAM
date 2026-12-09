@@ -1,7 +1,5 @@
 import torch, math
 
-
-
 class FlowMatchScheduler():
 
     def __init__(
@@ -29,7 +27,6 @@ class FlowMatchScheduler():
         self.exponential_shift_mu = exponential_shift_mu
         self.shift_terminal = shift_terminal
         self.set_timesteps(num_inference_steps)
-
 
     def set_timesteps(self, num_inference_steps=100, denoising_strength=1.0, training=False, shift=None, dynamic_shift_len=None):
         if shift is not None:
@@ -63,7 +60,6 @@ class FlowMatchScheduler():
         else:
             self.training = False
 
-
     def step(self, model_output, timestep, sample, to_final=False, **kwargs):
         if isinstance(timestep, torch.Tensor):
             timestep = timestep.cpu()
@@ -75,7 +71,6 @@ class FlowMatchScheduler():
             sigma_ = self.sigmas[timestep_id + 1]
         prev_sample = sample + model_output * (sigma_ - sigma)
         return prev_sample
-    
 
     def return_to_timestep(self, timestep, sample, sample_stablized):
         if isinstance(timestep, torch.Tensor):
@@ -84,8 +79,7 @@ class FlowMatchScheduler():
         sigma = self.sigmas[timestep_id]
         model_output = (sample - sample_stablized) / sigma
         return model_output
-    
-    
+
     def add_noise(self, original_samples, noise, timestep):
         if isinstance(timestep, torch.Tensor):
             timestep = timestep.cpu()
@@ -93,24 +87,20 @@ class FlowMatchScheduler():
         sigma = self.sigmas[timestep_id]
         sample = (1 - sigma) * original_samples + sigma * noise
         return sample
-    
 
     def training_target(self, sample, noise, timestep):
         target = noise - sample
         return target
 
-
     def denoised_sample(self, prediction, noise, timestep):
         sample = noise - prediction
         return sample
-
 
     def training_weight(self, timestep):
         timestep_id = torch.argmin((self.timesteps - timestep.to(self.timesteps.device)).abs())
         weights = self.linear_timesteps_weights[timestep_id]
         return weights
-    
-    
+
     def calculate_shift(
         self,
         image_seq_len,

@@ -1,5 +1,3 @@
-"""Rerun scene geometry and native-video logging; no task or cache ownership."""
-
 from __future__ import annotations
 
 from fractions import Fraction
@@ -11,7 +9,6 @@ from fdanyone.errors import FourDAnyoneError
 from fdanyone.skeleton.keypoints import BLUE, LINKS, VISIBLE_KEYPOINT_IDS, keypoint_color
 
 CAMERA_PLANE_DISTANCE = 0.36
-
 
 def log_video(recording, entity: str, video: Path, fps, frames: int) -> None:
     import rerun as rr
@@ -27,9 +24,8 @@ def log_video(recording, entity: str, video: Path, fps, frames: int) -> None:
         columns=rr.VideoFrameReference.columns_nanos(timestamps),
     )
 
-
 def log_cameras(recording, cameras, *, videos=(), fps=None, frames=121) -> None:
-    """An editable empty rig, or the fixed calibrated cameras of a result."""
+
     import rerun as rr
 
     if videos:
@@ -67,7 +63,6 @@ def log_cameras(recording, cameras, *, videos=(), fps=None, frames=121) -> None:
         static=True,
     )
 
-
 def blueprint(context: dict, count: int):
     import rerun.blueprint as rrb
 
@@ -96,13 +91,12 @@ def blueprint(context: dict, count: int):
         rrb.SelectionPanel(state="hidden"),
     )
 
-
 def _log_camera_frames(recording, frames: list) -> None:
-    """Batch static rig geometry so repaint cost does not grow by entity per camera."""
+
     import rerun as rr
 
     entity = "world/camera_frames"
-    # Only display geometry lives here, so clearing it never masks video frames.
+
     recording.log(entity, rr.Clear(recursive=True), static=True)
     lines, fills, bezels = [], [], []
     for camera, size, has_video in frames:
@@ -149,9 +143,8 @@ def _log_camera_frames(recording, frames: list) -> None:
             static=True,
         )
 
-
 def log_stage(recording, context: dict) -> None:
-    """A thin disk matching the camera ring, just below the original ground grid."""
+
     import rerun as rr
 
     count = 128
@@ -191,7 +184,6 @@ def log_stage(recording, context: dict) -> None:
         static=True,
     )
 
-
 def _rounded_outline(width: float, height: float, radius: float) -> np.ndarray:
     centers = [(width / 2 - radius, height / 2 - radius), (-width / 2 + radius, height / 2 - radius)]
     centers += [(-width / 2 + radius, -height / 2 + radius), (width / 2 - radius, -height / 2 + radius)]
@@ -199,10 +191,9 @@ def _rounded_outline(width: float, height: float, radius: float) -> np.ndarray:
     arcs = np.stack([np.cos(angles), np.sin(angles)], axis=-1)
     return (np.asarray(centers)[:, None, :] + radius * arcs).reshape(-1, 2)
 
-
 def _rounded_frame(width: float, height: float, radius: float, border: float):
     inner = _rounded_outline(width, height, radius)
-    # A tighter outer curve keeps the video's square corners under even a thin bezel.
+
     outer = _rounded_outline(width + border * 2, height + border * 2, min(radius + border, border * 3))
     count = len(inner)
     indices, next_indices = np.arange(count), (np.arange(count) + 1) % count
@@ -214,9 +205,8 @@ def _rounded_frame(width: float, height: float, radius: float, border: float):
     )
     return outer, np.vstack([outer, inner]), faces
 
-
 def log_source_card(recording, context: dict, video: Path, source_info: dict) -> None:
-    """A rounded video screen: full brightness toward +Z and dimmed on the back."""
+
     import rerun as rr
 
     width, height = source_info["width"], source_info["height"]
@@ -228,8 +218,7 @@ def log_source_card(recording, context: dict, video: Path, source_info: dict) ->
     count = len(outer)
     indices, next_indices = np.arange(count), (np.arange(count) + 1) % count
     frame = np.column_stack([bezel, np.zeros(count * 2)]) + center
-    # One double-sided video needs one decoder. A back-facing translucent mesh
-    # dims its reverse side; the bezels mask the rectangular video corners.
+
     recording.log(
         "world/reference/back_tint",
         rr.Mesh3D(
@@ -267,7 +256,6 @@ def log_source_card(recording, context: dict, video: Path, source_info: dict) ->
         static=True,
     )
     log_video(recording, f"{entity}/video", video, Fraction(source_info["fps"]), source_info["frames"])
-
 
 def log_body(recording, body: dict, fps, check_cancelled) -> None:
     import rerun as rr

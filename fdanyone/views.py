@@ -1,5 +1,3 @@
-"""Resolve the reader-facing target-view layout and inference grouping."""
-
 from __future__ import annotations
 
 from collections.abc import Sequence
@@ -12,25 +10,26 @@ VIEWS_PER_GROUP = 6
 MIN_PITCH = -15
 MAX_PITCH = 45
 
-# RCP proposals on the front-first 24-camera ring: yaw 60, 135, 210, 285, 0 and 180 degrees.
-# Single-video runs use the first four; partial references are filled back first, then sides.
 RCP_CAMERA_ORDER = (4, 9, 14, 19, 0, 12)
 RCP_FILL_PRIORITY = (12, 19, 4)
 
+@dataclass(frozen=True)
+class LayerSpec:
+    pitch: int
+    views: int
+    start_yaw: int
+    yaw_span: int
 
 @dataclass(frozen=True)
 class TargetView:
-    """One requested camera in the layer-major public view order."""
 
     camera_id: int
     layer_index: int
     pitch: int
     yaw: float
 
-
 @dataclass(frozen=True)
 class ViewPlan:
-    """Validated target cameras and method components for one run."""
 
     views_per_layer: int
     layer_pitches: tuple[int, ...]
@@ -39,6 +38,21 @@ class ViewPlan:
     enable_rcp: bool
     enable_tcr: bool
     external_reference_count: int = 0
+    layers: tuple[LayerSpec, ...] | None = None
+
+    @property
+    def resolved_layers(self) -> tuple[LayerSpec, ...]:
+        if self.layers is not None:
+            return self.layers
+        return tuple(
+            LayerSpec(
+                pitch=pitch,
+                views=self.views_per_layer,
+                start_yaw=self.start_yaw,
+                yaw_span=self.yaw_span,
+            )
+            for pitch in self.layer_pitches
+        )
 
     @property
     def target_packed_views(self) -> int:
@@ -46,29 +60,33 @@ class ViewPlan:
 
     @property
     def num_layers(self) -> int:
-        return len(self.layer_pitches)
+        return len(self.resolved_layers)
 
     @property
     def num_target_views(self) -> int:
-        return self.views_per_layer * self.num_layers
+        return sum(layer.views for layer in self.resolved_layers)
 
     @property
     def num_groups(self) -> int:
-        return self.num_target_views // VIEWS_PER_GROUP
+        return max(1, (self.num_target_views + VIEWS_PER_GROUP - 1) // VIEWS_PER_GROUP)
 
     @property
     def target_views(self) -> tuple[TargetView, ...]:
-        step = self.yaw_span / self.views_per_layer
-        return tuple(
-            TargetView(
-                camera_id=layer_index * self.views_per_layer + view_index,
-                layer_index=layer_index,
-                pitch=pitch,
-                yaw=self.start_yaw + view_index * step,
-            )
-            for layer_index, pitch in enumerate(self.layer_pitches)
-            for view_index in range(self.views_per_layer)
-        )
+        views: list[TargetView] = []
+        camera_id = 0
+        for layer_index, layer in enumerate(self.resolved_layers):
+            step = layer.yaw_span / layer.views
+            for view_index in range(layer.views):
+                views.append(
+                    TargetView(
+                        camera_id=camera_id,
+                        layer_index=layer_index,
+                        pitch=layer.pitch,
+                        yaw=layer.start_yaw + view_index * step,
+                    )
+                )
+                camera_id += 1
+        return tuple(views)
 
     @property
     def front_camera_ids(self) -> tuple[int, ...]:
@@ -80,7 +98,7 @@ class ViewPlan:
 
     @property
     def rcp_reference_indices(self) -> tuple[int, ...]:
-        """Indices of proposal latents that fill the remaining target reference slots."""
+
         if not self.enable_rcp:
             return ()
         if not self.external_reference_count:
@@ -91,14 +109,15 @@ class ViewPlan:
     @property
     def is_canonical_target_ring(self) -> bool:
         return (
-            self.views_per_layer == CAMERA.count
+            self.layers is None
+            and self.views_per_layer == CAMERA.count
             and self.layer_pitches == (int(CAMERA.pitch_degrees),)
             and self.start_yaw == 0
             and self.yaw_span == 360
         )
 
     def to_dict(self) -> dict[str, object]:
-        return {
+        payload = {
             "views_per_layer": self.views_per_layer,
             "layer_pitches": list(self.layer_pitches),
             "start_yaw": self.start_yaw,
@@ -107,6 +126,17 @@ class ViewPlan:
             "enable_tcr": self.enable_tcr,
             **({"external_reference_count": self.external_reference_count} if self.external_reference_count else {}),
         }
+        if self.layers is not None:
+            payload["layers"] = [
+                {
+                    "pitch": layer.pitch,
+                    "views": layer.views,
+                    "start_yaw": layer.start_yaw,
+                    "yaw_span": layer.yaw_span,
+                }
+                for layer in self.layers
+            ]
+        return payload
 
     @classmethod
     def from_dict(cls, value: object) -> ViewPlan:
@@ -121,16 +151,15 @@ class ViewPlan:
                 enable_rcp=value["enable_rcp"],
                 enable_tcr=value["enable_tcr"],
                 external_reference_count=value.get("external_reference_count", 0),
+                layers=value.get("layers"),
             )
         except KeyError as exc:
             raise ConfigurationError(f"View plan is missing {exc.args[0]!r}.") from None
-
 
 def _integer(name: str, value: object) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise ConfigurationError(f"{name} must be an integer, got {value!r}.")
     return value
-
 
 def _layer_pitches(value: object) -> tuple[int, ...]:
     if isinstance(value, (str, bytes)) or not isinstance(value, Sequence) or not value:
@@ -145,6 +174,35 @@ def _layer_pitches(value: object) -> tuple[int, ...]:
         )
     return pitches
 
+def _normalize_layers(value: object) -> tuple[LayerSpec, ...]:
+    if isinstance(value, (str, bytes)) or not isinstance(value, Sequence) or not value:
+        raise ConfigurationError("layers must be a non-empty list.")
+    specs: list[LayerSpec] = []
+    for item in value:
+        if isinstance(item, LayerSpec):
+            pitch = _integer("Layer pitch", item.pitch)
+            views = _integer("Layer views", item.views)
+            start_yaw = _integer("Layer start_yaw", item.start_yaw)
+            yaw_span = _integer("Layer yaw_span", item.yaw_span)
+        elif isinstance(item, dict):
+            pitch = _integer("Layer pitch", item.get("pitch"))
+            views = _integer("Layer views", item.get("views"))
+            start_yaw = _integer("Layer start_yaw", item.get("start_yaw"))
+            yaw_span = _integer("Layer yaw_span", item.get("yaw_span"))
+        else:
+            raise ConfigurationError("Each layer must be a configuration object.")
+        if not MIN_PITCH <= pitch <= MAX_PITCH:
+            raise ConfigurationError(f"Layer pitch must be between {MIN_PITCH} and {MAX_PITCH} degrees, got {pitch}.")
+        if not 1 <= views <= 48:
+            raise ConfigurationError(f"Layer views must be between 1 and 48, got {views}.")
+        start_yaw = (start_yaw + 180) % 360 - 180
+        if not 0 < yaw_span <= 360:
+            raise ConfigurationError(f"Layer yaw_span must be between 1 and 360 degrees, got {yaw_span}.")
+        specs.append(LayerSpec(pitch=pitch, views=views, start_yaw=start_yaw, yaw_span=yaw_span))
+    pitches = [spec.pitch for spec in specs]
+    if len(set(pitches)) != len(pitches):
+        raise ConfigurationError(f"layer_pitches must not contain duplicates, got {pitches}.")
+    return tuple(specs)
 
 def resolve_view_plan(
     *,
@@ -155,21 +213,34 @@ def resolve_view_plan(
     enable_rcp: bool = True,
     enable_tcr: bool = True,
     external_reference_count: int = 0,
+    layers: Sequence[dict | LayerSpec] | None = None,
 ) -> ViewPlan:
-    """Validate the compact CLI settings before expensive work starts."""
-
-    views_per_layer = _integer("views_per_layer", views_per_layer)
-    if views_per_layer <= 0:
-        raise ConfigurationError(f"views_per_layer must be positive, got {views_per_layer}.")
-    pitches = _layer_pitches(layer_pitches)
-    start_yaw = _integer("start_yaw", start_yaw)
-    start_yaw = (start_yaw + 180) % 360 - 180
-    yaw_span = _integer("yaw_span", yaw_span)
-    if not 0 < yaw_span <= 360:
-        raise ConfigurationError(f"yaw_span must be between 1 and 360 degrees, got {yaw_span}.")
-    total_views = views_per_layer * len(pitches)
-    if total_views % VIEWS_PER_GROUP:
-        raise ConfigurationError(f"Total target views ({total_views}) must be divisible by {VIEWS_PER_GROUP}.")
+    if layers is not None:
+        resolved_layers = _normalize_layers(layers)
+        pitches = tuple(layer.pitch for layer in resolved_layers)
+        views_per_layer = resolved_layers[0].views
+        start_yaw = resolved_layers[0].start_yaw
+        yaw_span = resolved_layers[0].yaw_span
+        total_views = sum(layer.views for layer in resolved_layers)
+        uniform = all(
+            layer.views == views_per_layer and layer.start_yaw == start_yaw and layer.yaw_span == yaw_span
+            for layer in resolved_layers
+        )
+        stored_layers = None if uniform else resolved_layers
+    else:
+        views_per_layer = _integer("views_per_layer", views_per_layer)
+        if views_per_layer <= 0:
+            raise ConfigurationError(f"views_per_layer must be positive, got {views_per_layer}.")
+        pitches = _layer_pitches(layer_pitches)
+        start_yaw = _integer("start_yaw", start_yaw)
+        start_yaw = (start_yaw + 180) % 360 - 180
+        yaw_span = _integer("yaw_span", yaw_span)
+        if not 0 < yaw_span <= 360:
+            raise ConfigurationError(f"yaw_span must be between 1 and 360 degrees, got {yaw_span}.")
+        total_views = views_per_layer * len(pitches)
+        stored_layers = None
+    if total_views <= 0:
+        raise ConfigurationError("At least 1 target view is required.")
     if not isinstance(enable_rcp, bool):
         raise ConfigurationError(f"enable_rcp must be True or False, got {enable_rcp!r}.")
     if not isinstance(enable_tcr, bool):
@@ -190,4 +261,5 @@ def resolve_view_plan(
         enable_rcp=rcp_active,
         enable_tcr=enable_tcr,
         external_reference_count=external_reference_count,
+        layers=stored_layers,
     )

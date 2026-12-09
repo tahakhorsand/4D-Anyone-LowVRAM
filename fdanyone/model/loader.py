@@ -1,5 +1,3 @@
-"""Direct, registry-free loading of the frozen Wan/SpaTem inference stack."""
-
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -17,27 +15,44 @@ if TYPE_CHECKING:
 
 POSE_ENCODER_PREFIX = "pose_encoder."
 
-
 @dataclass
 class Denoiser:
-    """A loaded DiT, its configured scheduler, and optional Turbo fusion."""
-
     model: nn.Module
     scheduler: FlowMatchScheduler
     dtype: torch.dtype
     turbo_lora_path: Path | None = None
+    quantization: str = "none"
+    cpu_offload: bool = False
+    cross_view_offload: bool = False
     turbo_lora_applied: bool = field(default=False, init=False)
+    quantized: bool = field(default=False, init=False)
+    prepared_device: str | None = field(default=None, init=False)
 
     def prepare_on_device(self, device: str | torch.device) -> None:
-        """Move the DiT to a device and apply its configured Turbo delta once."""
-
-        self.model.to(device=device, dtype=self.dtype)
+        target = str(device)
+        if self.prepared_device == target:
+            return
         if self.turbo_lora_path is not None and not self.turbo_lora_applied:
             from fdanyone.model.turbo_lora import fuse_turbo_lora
 
             fuse_turbo_lora(self.model, self.turbo_lora_path)
             self.turbo_lora_applied = True
+        if self.quantization != "none" and not self.quantized:
+            from fdanyone.model.quantize import quantize_module
 
+            self.model.to(dtype=self.dtype)
+            quantize_module(self.model, self.quantization)
+            self.quantized = True
+        if not self.quantized:
+            self.model.to(dtype=self.dtype)
+        self.model._cross_view_offload = bool(self.cross_view_offload)
+        if self.cpu_offload:
+            from fdanyone.model.offload import enable_block_offload
+
+            enable_block_offload(self.model, device)
+        else:
+            self.model.to(device=device)
+        self.prepared_device = target
 
 def _load_checkpoint(
     path: Path,
@@ -62,9 +77,7 @@ def _load_checkpoint(
             dict(checkpoint.metadata() or {}),
         )
 
-
 def _strict_assign(module, state_dict: dict, label: str) -> None:
-    """Load into a meta-initialized module without a second parameter copy."""
 
     try:
         incompatible = module.load_state_dict(state_dict, strict=True, assign=True)
@@ -77,7 +90,6 @@ def _strict_assign(module, state_dict: dict, label: str) -> None:
             f"{label} strict load failed; missing={incompatible.missing_keys}, "
             f"unexpected={incompatible.unexpected_keys}"
         )
-
 
 def _load_dit(checkpoint_path: Path, attention_backend: str):
     import torch
@@ -92,16 +104,18 @@ def _load_dit(checkpoint_path: Path, attention_backend: str):
     with torch.device("meta"):
         dit = FourDAnyoneDiT(attention_backend=attention_backend)
     state_dict, metadata = _load_checkpoint(checkpoint_path, exclude_prefixes=(POSE_ENCODER_PREFIX,))
+    qmode = (metadata or {}).get("4danyone.quantization", "none")
+    if qmode != "none":
+        from fdanyone.model.quantize import prepare_quantized_module
+
+        prepare_quantized_module(dit, qmode, state_dict)
     _strict_assign(dit, state_dict, "4DAnyone DiT checkpoint")
     del state_dict
-    # ``freqs`` is a derived, non-persistent tensor and therefore is not in the
-    # state dict populated above.
+
     dit.freqs = precompute_freqs_cis_3d(MODEL_DIM // NUM_HEADS)
     return dit.eval().requires_grad_(False), metadata
 
-
 def load_pose_encoder(checkpoint_path: str | Path, device: str):
-    """Load only the small pose encoder partition from the DiT checkpoint."""
 
     import torch
 
@@ -117,7 +131,6 @@ def load_pose_encoder(checkpoint_path: str | Path, device: str):
     del state_dict
     return pose_encoder.to(device=device, dtype=torch.bfloat16).eval().requires_grad_(False)
 
-
 def _load_vae(path: Path, dtype):
     import torch
 
@@ -129,19 +142,15 @@ def _load_vae(path: Path, dtype):
         vae = WanVideoVAE38()
     _strict_assign(vae, state_dict, "Wan2.2 VAE")
     del state_dict
-    # These tensors are derived attributes, not checkpoint entries. Recreate
-    # them after strict assignment because construction happened on ``meta``.
+
     vae.materialize_normalization(device="cpu")
     return vae.to(dtype=dtype).eval().requires_grad_(False)
 
-
 def load_vae(path: str | Path):
-    """Load the frozen Wan VAE as an independent generation stage."""
 
     import torch
 
     return _load_vae(Path(path), torch.bfloat16)
-
 
 def load_denoiser(
     *,
@@ -149,13 +158,16 @@ def load_denoiser(
     turbo_lora_path: str | Path | None,
     profile: DenoisingProfile,
     attention_backend: str,
+    quantization: str = "none",
+    cpu_offload: bool = False,
+    cross_view_offload: bool = False,
 ) -> Denoiser:
-    """Load one DiT and configure its denoising trajectory."""
-
     import torch
 
+    from fdanyone.model.quantize import validate_quantization
     from fdanyone.vendor.diffsynth.schedulers.flow_match import FlowMatchScheduler
 
+    quantization = validate_quantization(quantization)
     dtype = torch.bfloat16
     checkpoint = Path(checkpoint_path).expanduser().resolve()
     if not checkpoint.is_file():
@@ -164,20 +176,28 @@ def load_denoiser(
     if turbo_path is not None and not turbo_path.is_file():
         raise AssetError(f"Turbo LoRA does not exist: {turbo_path}")
     model, metadata = _load_dit(checkpoint, attention_backend)
-    if turbo_path is not None:
+    fused_turbo = (metadata or {}).get("4danyone.turbo_lora_fused") == "true"
+    prequant_mode = (metadata or {}).get("4danyone.quantization", "none")
+    if turbo_path is not None and not fused_turbo:
         from fdanyone.model.turbo_lora import validate_turbo_base_metadata
 
         validate_turbo_base_metadata(metadata)
-    # ``step`` only reads the trajectory, so RCP and target generation can
-    # safely share one scheduler configured when this denoiser is loaded.
     scheduler = FlowMatchScheduler(shift=profile.scheduler_shift, sigma_min=0.0, extra_one_step=True)
     scheduler.set_timesteps(
         profile.num_inference_steps,
         denoising_strength=profile.denoising_strength,
     )
-    return Denoiser(
+    denoiser = Denoiser(
         model=model,
         scheduler=scheduler,
         dtype=dtype,
-        turbo_lora_path=turbo_path,
+        turbo_lora_path=None if fused_turbo else turbo_path,
+        quantization=quantization,
+        cpu_offload=bool(cpu_offload),
+        cross_view_offload=bool(cross_view_offload),
     )
+    if fused_turbo:
+        denoiser.turbo_lora_applied = True
+    if prequant_mode != "none":
+        denoiser.quantized = True
+    return denoiser

@@ -1,5 +1,3 @@
-"""CUDA device selection shared by pipeline and isolated workers."""
-
 from __future__ import annotations
 
 import os
@@ -11,10 +9,9 @@ from fdanyone.errors import ConfigurationError
 CUDA_ALLOCATOR_CONF = "PYTORCH_CUDA_ALLOC_CONF"
 CUDA_MAX_SPLIT_SIZE_MB = 4096
 LOW_MEMORY_GPU_MAX_BYTES = 24 * 1024**3
-
+EIGHT_GB_GPU_MAX_BYTES = 9 * 1024**3
 
 def _visible_gpu_identifiers(environment: MutableMapping[str, str]) -> tuple[str, ...] | None:
-    """Return CUDA-visible NVIDIA identifiers without initializing CUDA."""
 
     raw = environment.get("CUDA_VISIBLE_DEVICES")
     if raw is None:
@@ -25,12 +22,10 @@ def _visible_gpu_identifiers(environment: MutableMapping[str, str]) -> tuple[str
         return ()
     return tuple(identifier.strip() for identifier in raw.split(",") if identifier.strip())
 
-
 def _selected_gpu_identifiers(
     gpu_ids: Sequence[int] | None,
     environment: MutableMapping[str, str],
 ) -> tuple[str, ...] | None:
-    """Map CUDA-visible indices to identifiers accepted by ``nvidia-smi``."""
 
     visible = _visible_gpu_identifiers(environment)
     if gpu_ids is None:
@@ -48,9 +43,7 @@ def _selected_gpu_identifiers(
         return ()
     return tuple(visible[gpu_id] for gpu_id in gpu_ids)
 
-
 def _query_total_memory_bytes(identifiers: tuple[str, ...] | None) -> tuple[int, ...]:
-    """Query selected GPU capacities through the driver utility, before PyTorch."""
 
     if identifiers == ():
         return ()
@@ -65,25 +58,30 @@ def _query_total_memory_bytes(identifiers: tuple[str, ...] | None) -> tuple[int,
         return ()
     return tuple(total_mib * 1024**2 for total_mib in totals_mib)
 
-
 def has_low_memory_gpu(
     gpu_ids: Sequence[int] | None,
     environment: MutableMapping[str, str] | None = None,
 ) -> bool:
-    """Return whether any selected GPU has at most 24 GiB of device memory."""
 
     environment = os.environ if environment is None else environment
     identifiers = _selected_gpu_identifiers(gpu_ids, environment)
     totals = _query_total_memory_bytes(identifiers)
     return any(total <= LOW_MEMORY_GPU_MAX_BYTES for total in totals)
 
+def has_8gb_gpu(
+    gpu_ids: Sequence[int] | None,
+    environment: MutableMapping[str, str] | None = None,
+) -> bool:
+    environment = os.environ if environment is None else environment
+    identifiers = _selected_gpu_identifiers(gpu_ids, environment)
+    totals = _query_total_memory_bytes(identifiers)
+    return any(total <= EIGHT_GB_GPU_MAX_BYTES for total in totals)
 
 def configure_inference_cuda_allocator(
     environment: MutableMapping[str, str] | None = None,
     *,
     use_expandable_segments: bool = False,
 ) -> None:
-    """Configure the long-lived DiT allocator before the first PyTorch import."""
 
     environment = os.environ if environment is None else environment
     current = environment.get(CUDA_ALLOCATOR_CONF, "").strip()
@@ -93,16 +91,15 @@ def configure_inference_cuda_allocator(
     if backend not in {None, "native"}:
         return
     additions: list[str] = []
-    if use_expandable_segments and "expandable_segments" not in keys:
+    if os.name != "nt" and use_expandable_segments and "expandable_segments" not in keys:
         additions.append("expandable_segments:True")
     if "max_split_size_mb" not in keys:
-        additions.append(f"max_split_size_mb:{CUDA_MAX_SPLIT_SIZE_MB}")
+        split_size = 512 if os.name == "nt" else CUDA_MAX_SPLIT_SIZE_MB
+        additions.append(f"max_split_size_mb:{split_size}")
     if additions:
         environment[CUDA_ALLOCATOR_CONF] = ",".join((*options, *additions))
 
-
 def select_cuda_device(device: str) -> tuple[str, int]:
-    """Validate, select, and normalize one CUDA device."""
 
     import torch
 
@@ -120,9 +117,8 @@ def select_cuda_device(device: str) -> tuple[str, int]:
     torch.cuda.set_device(index)
     return f"cuda:{index}", index
 
-
 def validate_gpu_ids(gpu_ids: Sequence[int] | None, available: int) -> tuple[int, ...]:
-    """Validate logical indices without initializing CUDA or selecting a device."""
+
     if available <= 0:
         raise ConfigurationError("4DAnyone requires at least one available CUDA device.")
     if gpu_ids is None:
@@ -144,9 +140,8 @@ def validate_gpu_ids(gpu_ids: Sequence[int] | None, available: int) -> tuple[int
         )
     return selected
 
-
 def select_cuda_devices(gpu_ids: Sequence[int] | None = None) -> tuple[str, ...]:
-    """Select an ordered set of CUDA-visible devices for one inference run."""
+
     import torch
 
     selected = validate_gpu_ids(gpu_ids, torch.cuda.device_count() if torch.cuda.is_available() else 0)

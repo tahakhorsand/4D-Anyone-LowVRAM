@@ -1,5 +1,3 @@
-"""Filesystem helpers for crash-safe result publication."""
-
 from __future__ import annotations
 
 import errno
@@ -16,11 +14,10 @@ from fdanyone.errors import FourDAnyoneError
 
 _RETRYABLE_TREE_ERRORS = {getattr(errno, name) for name in ("EBUSY", "ENOTEMPTY", "ESTALE") if hasattr(errno, name)}
 
-
 def _open_output_lock(path: Path) -> int:
     flags = os.O_CREAT | os.O_RDWR
     if os.name == "nt":
-        # Best-effort path check, not the atomic no-follow guarantee used on POSIX.
+
         if path.is_symlink():
             raise OSError(errno.ELOOP, "Output lock must not be a symlink", str(path))
     else:
@@ -31,7 +28,7 @@ def _open_output_lock(path: Path) -> int:
             import msvcrt
 
             try:
-                # The first byte can be locked even when the sidecar is empty.
+
                 msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
             except OSError as exc:
                 if exc.errno in (errno.EACCES, errno.EAGAIN):
@@ -46,25 +43,21 @@ def _open_output_lock(path: Path) -> int:
         raise
     return descriptor
 
-
 def resolve_output_path(path: str | Path) -> Path:
-    """Normalize an output path without following a possibly dangling leaf symlink."""
 
     expanded = Path(path).expanduser()
     return expanded.parent.resolve() / expanded.name
 
-
 @contextmanager
 def lock_output(path: Path):
-    """Reserve an output through a stable, writable sidecar file.
 
-    Keep the empty lock file outside the output directory and never unlink it: replacing
-    its inode could let concurrent writers acquire different locks. The OS
-    releases the lock on process exit, including SIGKILL.
-    Windows uses a nonblocking byte-range lock and a best-effort symlink check.
-    """
+    import hashlib
+    import tempfile
 
-    lock_path = path.with_name(f".{path.name}.lock")
+    digest = hashlib.sha256(str(path.resolve()).encode("utf-8")).hexdigest()[:16]
+    lock_dir = Path(tempfile.gettempdir()) / "4danyone-locks"
+    lock_dir.mkdir(parents=True, exist_ok=True)
+    lock_path = lock_dir / f"{path.name}-{digest}.lock"
     try:
         descriptor = _open_output_lock(lock_path)
     except BlockingIOError as exc:
@@ -74,16 +67,13 @@ def lock_output(path: Path):
     finally:
         os.close(descriptor)
 
-
 def sha256_file(path: str | Path, *, chunk_size: int = 8 * 1024 * 1024) -> str:
-    """Hash a file without materializing it in memory."""
 
     digest = hashlib.sha256()
     with Path(path).open("rb") as handle:
         for chunk in iter(lambda: handle.read(chunk_size), b""):
             digest.update(chunk)
     return digest.hexdigest()
-
 
 def write_json(path: str | Path, value: object, *, sort_keys: bool = True) -> None:
     target = Path(path)
@@ -92,7 +82,6 @@ def write_json(path: str | Path, value: object, *, sort_keys: bool = True) -> No
     temporary.write_text(json.dumps(value, indent=2, sort_keys=sort_keys) + "\n")
     os.replace(temporary, target)
 
-
 def remove_tree(
     path: str | Path,
     *,
@@ -100,7 +89,6 @@ def remove_tree(
     initial_delay_seconds: float = 0.1,
     ignore_errors: bool = False,
 ) -> None:
-    """Remove a tree, tolerating short directory-entry lag on network filesystems."""
 
     target = Path(path)
     if attempts <= 0:
@@ -119,9 +107,7 @@ def remove_tree(
                 raise
             time.sleep(initial_delay_seconds * (2**attempt))
 
-
 class AtomicResultDirectory(AbstractContextManager[Path]):
-    """Build beside the destination and rename only after all validation passes."""
 
     def __init__(self, destination: str | Path):
         self.destination = resolve_output_path(destination)

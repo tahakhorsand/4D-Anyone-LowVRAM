@@ -1,12 +1,9 @@
-"""Deterministic source-mask and center-aspect crops."""
-
 from __future__ import annotations
 
 import math
 from dataclasses import dataclass
 
 import numpy as np
-
 
 @dataclass(frozen=True)
 class Crop:
@@ -27,7 +24,6 @@ class Crop:
     def scale_x(self) -> float:
         return self.output_width / self.width
 
-
 def center_crop(image_height: int, image_width: int, output_height: int, output_width: int) -> Crop:
     aspect_ratio = output_height / output_width
     if image_height / image_width >= aspect_ratio:
@@ -47,9 +43,7 @@ def center_crop(image_height: int, image_width: int, output_height: int, output_
         output_width=output_width,
     )
 
-
 def mask_bounds(masks: np.ndarray, threshold: float) -> tuple[int, int, int, int] | None:
-    """Return union bounds as left/top inclusive and right/bottom exclusive."""
 
     values = np.asarray(masks)
     if values.ndim == 4 and values.shape[1] == 1:
@@ -67,7 +61,6 @@ def mask_bounds(masks: np.ndarray, threshold: float) -> tuple[int, int, int, int
         return None
     return int(columns[0]), int(rows[0]), int(columns[-1] + 1), int(rows[-1] + 1)
 
-
 def expand_bounds(bounds, margins, image_height: int, image_width: int):
     if bounds is None:
         return None
@@ -80,7 +73,6 @@ def expand_bounds(bounds, margins, image_height: int, image_width: int):
         min(image_width, int(math.ceil(xmax + right * box_width))),
         min(image_height, int(math.ceil(ymax + bottom * box_height))),
     )
-
 
 def crop_from_bounds(
     *,
@@ -132,7 +124,6 @@ def crop_from_bounds(
         output_height=output_height,
         output_width=output_width,
     )
-
 
 def transform_intrinsics(K: np.ndarray, crop: Crop) -> np.ndarray:
     transformed = np.asarray(K, dtype=np.float64).copy()

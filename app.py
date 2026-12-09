@@ -1,5 +1,3 @@
-"""Launch 4DAnyone Space in the inference environment."""
-
 from __future__ import annotations
 
 import os
@@ -12,37 +10,19 @@ from fdanyone.errors import ConfigurationError, FourDAnyoneError
 from fdanyone.inputs import normalize_reference_paths, validate_input_files
 from fdanyone.space.task import SpaceConfig, repository_path, resolve_task
 
-
 def launch(
     video_path: str | None = None,
     output_dir: str | None = None,
     model_dir: str = "models",
     gvhmr_root: str = "third_party/GVHMR",
-    cache_dir: str = "outputs/space",
+    cache_dir: str = ".cache/space",
     gpu_ids: list[int] | None = None,
     attention_backend: str = "auto",
     server_name: str = "127.0.0.1",
     server_port: int = 7860,
     reference_video_paths: list[str] | None = None,
 ) -> None:
-    """Launch 4DAnyone Space for interactive inference and visualization.
 
-    Relative paths use the code repository root.
-
-    Args:
-        video_path: Source video for a new task.
-        reference_video_paths: Optional list of 1–4 synchronized appearance-reference videos for a new task.
-        output_dir: Task result directory. Omit video_path to view or resume it.
-            New tasks default to a new directory under data/4danyone/<clip>/.
-        model_dir: Model root; missing public checkpoints download here.
-        gvhmr_root: Path to the GVHMR source checkout.
-        cache_dir: Logs, body geometry, and scene recordings.
-        gpu_ids: Initially selected GPU IDs, e.g. [0] or [0,1].
-            Omit to select all CUDA-visible GPUs, as in the CLI.
-        attention_backend: auto, sdpa, sageattention, or flash_attn_3.
-        server_name: Server bind address.
-        server_port: Server port, from 1 to 65535.
-    """
     validate_attention_backend(attention_backend)
     if isinstance(server_port, bool) or not isinstance(server_port, int) or not 1 <= server_port <= 65535:
         raise ConfigurationError("server_port must be an integer from 1 to 65535.")
@@ -64,12 +44,10 @@ def launch(
     )
     _serve(config, server_name=server_name, server_port=server_port)
 
-
 def _serve(config: SpaceConfig, *, server_name: str, server_port: int) -> None:
     cache_dir = config.cache_dir
     cache_dir.mkdir(parents=True, exist_ok=True)
-    # Gradio's shared /tmp/gradio may belong to another user on a GPU host.
-    # Set this before importing Gradio, which initializes its upload cache.
+
     os.environ.setdefault("GRADIO_TEMP_DIR", str(cache_dir / "gradio"))
     try:
         from fdanyone.space.server import create_app
@@ -86,10 +64,9 @@ def _serve(config: SpaceConfig, *, server_name: str, server_port: int) -> None:
     try:
         print(f"Output Directory: {config.output_dir}", flush=True)
         app = create_app(config, server_name=server_name, server_port=server_port)
-        serve(app, host=server_name, port=server_port)
+        serve(app, host=server_name, port=server_port, open_browser=os.environ.get("FDANYONE_OPEN_BROWSER", "1") != "0")
     finally:
         signal.signal(signal.SIGTERM, previous_sigterm)
-
 
 def main() -> None:
     from fire import Fire
@@ -107,7 +84,6 @@ def main() -> None:
         message = " ".join(line.strip() for line in str(exc).splitlines())
         print(f"error: {message}", file=sys.stderr)
         raise SystemExit(1) from None
-
 
 if __name__ == "__main__":
     main()

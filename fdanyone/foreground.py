@@ -1,5 +1,3 @@
-"""Shared BiRefNet inference for source clips and generated views."""
-
 from __future__ import annotations
 
 import gc
@@ -13,23 +11,19 @@ from PIL import Image
 
 from fdanyone.config import FOREGROUND
 
-
 def _validate_frames(frames, shape):
     if len(shape) != 3 or shape[-1] != 3 or any(frame.dtype != np.uint8 or frame.shape != shape for frame in frames):
         raise ValueError("Foreground frames must share one RGB uint8 raster.")
-
 
 def iter_foreground_masks(
     frames: Iterable[np.ndarray],
     model_path: str | Path,
     device: str,
     *,
-    batch_size: int = FOREGROUND.batch_size,
+    batch_size: int | None = None,
 ) -> Iterator[np.ndarray]:
-    """Yield full-raster uint8 masks, loading one batch of RGB frames at a time.
-
-    Close the iterator if consumption stops early to release the model promptly.
-    """
+    if batch_size is None:
+        batch_size = FOREGROUND.batch_size
     if batch_size <= 0:
         raise ValueError("batch_size must be positive.")
     frames = iter(frames)
@@ -76,15 +70,13 @@ def iter_foreground_masks(
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
 
-
 def predict_foreground_masks(
     frames: tuple[np.ndarray, ...],
     model_path: str | Path,
     device: str,
     *,
-    batch_size: int = FOREGROUND.batch_size,
+    batch_size: int | None = None,
 ) -> np.ndarray:
-    """Return full-raster 8-bit foreground masks for an in-memory clip."""
     if not frames:
         raise ValueError("Foreground inference requires at least one frame.")
     _validate_frames(frames, frames[0].shape)

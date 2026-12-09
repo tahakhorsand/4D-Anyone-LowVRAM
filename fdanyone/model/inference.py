@@ -1,15 +1,9 @@
-"""Hydra/Lightning-free multi-view generation.
-
-RCP and final target generation share one source encoding and prompt embedding.
-Target groups execute sequentially on one GPU or concurrently across multiple
-GPUs; TCR optionally shifts their membership between denoising steps.
-"""
-
 from __future__ import annotations
 
 import gc
 import logging
 import math
+import time
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
@@ -42,9 +36,7 @@ if TYPE_CHECKING:
 
 LOGGER = logging.getLogger("fdanyone")
 
-
 class ParallelismReport(TypedDict):
-    """The target-denoising topology and measurements written to metadata."""
 
     backend: str
     candidate_devices: list[str]
@@ -53,10 +45,8 @@ class ParallelismReport(TypedDict):
     waves_per_step: int
     workers: list[WorkerReport]
 
-
 @dataclass(frozen=True)
 class GeneratedViews:
-    """Paths and measurements produced by one resolved view plan."""
 
     target_videos: tuple[Path, ...]
     view_plan: ViewPlan
@@ -69,7 +59,6 @@ class GeneratedViews:
     peak_vram_allocated_bytes: int
     peak_vram_reserved_bytes: int
     parallelism: ParallelismReport | None = None
-
 
 @dataclass(frozen=True)
 class _GenerationPlan:
@@ -90,7 +79,6 @@ class _GenerationPlan:
     def needs_primary_denoiser(self) -> bool:
         return self.view_plan.enable_rcp or not self.distributed
 
-
 def _empty_cuda_cache() -> None:
     import torch
 
@@ -98,24 +86,19 @@ def _empty_cuda_cache() -> None:
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
 
-
 def _bf16_autocast():
-    """Match Lightning's ``bf16-mixed`` inference context without Lightning."""
 
     import torch
 
     return torch.autocast(device_type="cuda", dtype=torch.bfloat16)
 
-
 def _channels_last_source_layout(video):
-    """Preserve the frozen source tensor's VFHWC-backed VCFHW layout."""
 
     import torch
 
     if video.ndim != 5:
         raise FourDAnyoneError(f"Expected a 5D video tensor, got shape {tuple(video.shape)}.")
     return video.contiguous(memory_format=torch.channels_last_3d)
-
 
 def _noise(
     *,
@@ -138,7 +121,6 @@ def _noise(
     return torch.randn(shape, generator=generator, device="cpu", dtype=torch.float32).to(
         dtype=torch.bfloat16, device=device
     )
-
 
 def _denoise_rcp(
     *,
@@ -165,9 +147,7 @@ def _denoise_rcp(
     )
     source = src_latents.to(dtype=denoiser.dtype, device=device)
     context = context.to(dtype=denoiser.dtype, device=device)
-    # Keep the reusable group on the host. The DiT stages one feature at a
-    # time while patch tokens are built, then releases that device scratch
-    # before the transformer blocks reach their peak allocation.
+
     pose_feature_batch = pose_features.allocate_group(len(camera_ids), "cpu")
     pose_features.copy_group(tuple(range(len(camera_ids))), pose_feature_batch)
     null_pose_feature = pose_features.null_features
@@ -183,8 +163,11 @@ def _denoise_rcp(
                 null_pose_feature,
                 step_index,
             )
+            if torch.cuda.is_available():
+                torch.cuda.synchronize()
+                _empty_cuda_cache()
+            time.sleep(0.05)
     return latents.detach().to("cpu")
-
 
 def _denoise_targets_single(
     *,
@@ -196,7 +179,6 @@ def _denoise_targets_single(
     routes: Routes,
     device: str,
 ) -> Tensor:
-    """Denoise view groups on the GPU while the full target state stays on the CPU."""
 
     import torch
     from tqdm.auto import tqdm
@@ -219,7 +201,7 @@ def _denoise_targets_single(
     source = src_latents.to(dtype=denoiser.dtype, device=device)
     context = context.to(dtype=denoiser.dtype, device=device)
     null_pose_feature = pose_features.null_features
-    group_size = len(routes[0][0])
+    group_size = max(len(group) for group in routes[0])
     pose_feature_batch = pose_features.allocate_group(group_size, "cpu")
 
     with torch.inference_mode(), _bf16_autocast():
@@ -227,20 +209,24 @@ def _denoise_targets_single(
             for view_indices in groups:
                 index = torch.tensor(view_indices, dtype=torch.long, device="cpu")
                 local_latents = torch.index_select(latents, 0, index).to(device)
-                pose_features.copy_group(view_indices, pose_feature_batch)
+                active_pose_batch = pose_feature_batch[: len(view_indices)]
+                pose_features.copy_group(view_indices, active_pose_batch)
                 local_latents = denoise_group(
                     denoiser,
                     local_latents,
                     source,
                     context,
-                    pose_feature_batch,
+                    active_pose_batch,
                     null_pose_feature,
                     step_index,
                 )
                 latents.index_copy_(0, index, local_latents.to("cpu"))
                 del local_latents
+                if torch.cuda.is_available():
+                    torch.cuda.synchronize()
+                    _empty_cuda_cache()
+            time.sleep(0.05)
     return latents
-
 
 def _resolve_generation_plan(
     *,
@@ -263,6 +249,8 @@ def _resolve_generation_plan(
     primary_device = devices[0]
     primary_device_index = int(primary_device.removeprefix("cuda:"))
     dit_devices = select_worker_devices(devices, view_plan.num_groups)
+    if view_plan.num_groups > 1 and view_plan.num_target_views % 6 != 0:
+        dit_devices = (primary_device,)
     LOGGER.info(
         "Using %s (%s)",
         primary_device,
@@ -282,7 +270,6 @@ def _resolve_generation_plan(
         dit_devices=dit_devices,
     )
 
-
 def _merge_view_stage_peak(metrics: GenerationMetrics, stage: str, vae: VaeExecutor) -> None:
     if not vae.last_peak_vram_bytes:
         return
@@ -292,7 +279,6 @@ def _merge_view_stage_peak(metrics: GenerationMetrics, stage: str, vae: VaeExecu
         reserved_bytes=max(peak["reserved"] for peak in vae.last_peak_vram_bytes.values()),
     )
 
-
 def _target_routes(*, view_plan: ViewPlan, profile: DenoisingProfile) -> Routes:
     return routing_steps(
         view_plan=view_plan,
@@ -300,7 +286,6 @@ def _target_routes(*, view_plan: ViewPlan, profile: DenoisingProfile) -> Routes:
         tcr_stride=profile.tcr_stride,
         freeze_after_one_cycle=profile.freeze_tcr_after_one_cycle,
     )
-
 
 def _denoise_targets_multi_gpu(
     *,
@@ -339,7 +324,6 @@ def _denoise_targets_multi_gpu(
         "workers": workers,
     }
 
-
 def generate_views(
     *,
     conditioning: Conditioning,
@@ -351,8 +335,11 @@ def generate_views(
     output_dir: str | Path,
     devices: tuple[str, ...],
     seed: int,
+    quantization: str = "none",
+    tiled_vae: bool = INFERENCE.tiled_vae,
+    cpu_offload: bool = False,
+    cross_view_offload: bool = False,
 ) -> GeneratedViews:
-    """Generate proposal and target views with the pipeline's resolved backend."""
 
     import torch
 
@@ -378,6 +365,7 @@ def generate_views(
         rcp_pose_features = pose_cache.rcp
         target_pose_features = pose_cache.target
         del pose_cache
+    _empty_cuda_cache()
 
     denoiser = None
     vae = None
@@ -389,17 +377,29 @@ def generate_views(
                     turbo_lora_path=turbo_lora_path,
                     profile=denoising_profile,
                     attention_backend=attention_backend,
+                    quantization=quantization,
+                    cpu_offload=cpu_offload,
+                    cross_view_offload=cross_view_offload,
                 )
                 if plan.needs_primary_denoiser
                 else None
             )
-            vae = VaeExecutor.load(assets.vae, plan.candidate_devices)
+            tile_size = (32, 20) if (quantization != "none" or cpu_offload or cross_view_offload) else INFERENCE.vae_tile_size
+            tile_stride = (16, 10) if (quantization != "none" or cpu_offload or cross_view_offload) else INFERENCE.vae_tile_stride
+            vae = VaeExecutor.load(
+                assets.vae,
+                plan.candidate_devices,
+                tiled=tiled_vae,
+                tile_size=tile_size,
+                tile_stride=tile_stride,
+            )
 
         with metrics.stage("source_encode"):
             source_video = _channels_last_source_layout(conditioning.load_source_tensor())
             source_latents = vae.encode(source_video)
             del source_video
         _merge_view_stage_peak(metrics, "source_encode", vae)
+        _empty_cuda_cache()
 
         references = []
         if plan.view_plan.external_reference_count:
@@ -409,6 +409,7 @@ def generate_views(
                     references.append(vae.encode(video))
                     del video
                     _merge_view_stage_peak(metrics, "reference_encode", vae)
+                    _empty_cuda_cache()
 
         if plan.view_plan.enable_rcp:
             if denoiser is None or rcp_pose_features is None:
@@ -426,10 +427,12 @@ def generate_views(
                     seed=seed,
                     device=plan.primary_device,
                 )
-                # Target references use null pose features, not the RCP bank.
+
                 del rcp_pose_features
-                # Only single-GPU target generation reuses the parent's DiT.
+
                 if plan.distributed:
+                    if denoiser is not None and hasattr(denoiser, "model"):
+                        denoiser.model.to("cpu")
                     denoiser = None
                 _empty_cuda_cache()
             with metrics.stage("rcp_latent_handoff"):
@@ -437,9 +440,9 @@ def generate_views(
             del rcp_latents
         target_sources = torch.cat([source_latents, *references], dim=0) if references else source_latents
         del source_latents, references
-        # Parallel VAE replicas are stage-local. Retaining only the prototype
-        # bounds parent host memory while distributed DiT workers load.
+
         vae.release_replicas()
+        _empty_cuda_cache()
 
         parallelism = None
         with metrics.stage("target_denoise"):
@@ -469,6 +472,7 @@ def generate_views(
                 if denoiser is None:
                     raise RuntimeError("Single-GPU target generation requires a primary-process denoiser.")
                 if not plan.view_plan.enable_rcp:
+                    _empty_cuda_cache()
                     denoiser.prepare_on_device(plan.primary_device)
                     _empty_cuda_cache()
                 target_latents = _denoise_targets_single(
@@ -480,6 +484,8 @@ def generate_views(
                     routes=routes,
                     device=plan.primary_device,
                 )
+                if denoiser is not None and hasattr(denoiser, "model"):
+                    denoiser.model.to("cpu")
                 denoiser = None
                 _empty_cuda_cache()
             del initial_latents
@@ -515,6 +521,11 @@ def generate_views(
             parallelism=parallelism,
         )
     finally:
+        if denoiser is not None and hasattr(denoiser, "model"):
+            try:
+                denoiser.model.to("cpu")
+            except Exception:
+                pass
         denoiser = None
         if vae is not None:
             vae.close()

@@ -1,13 +1,9 @@
-"""Image, silhouette and optional frozen perceptual reconstruction losses."""
-
 import torch
 from torch.nn import functional as F
 
-
 def composite(rgb, alpha, background):
-    """RGB is already opacity-weighted. Background must retain the alpha gradient."""
-    return rgb + (1 - alpha) * background
 
+    return rgb + (1 - alpha) * background
 
 def ssim(x, y):
     coordinates = torch.arange(11, dtype=x.dtype, device=x.device) - 5
@@ -23,7 +19,6 @@ def ssim(x, y):
     return (
         ((2 * mx * my + 0.01**2) / (mx * mx + my * my + 0.01**2)) * ((2 * cov + 0.03**2) / (vx + vy + 0.03**2))
     ).mean()
-
 
 class Objective:
     def __init__(
@@ -49,13 +44,11 @@ class Objective:
         self.background_generator = (
             torch.Generator(device=device).manual_seed(seed) if background_color == "random" else None
         )
+        self.device = device
+        self.perceptual_weights = perceptual_weights
+        self.perceptual_compute_dtype = perceptual_compute_dtype
+        self.perceptual_include_rgb = perceptual_include_rgb
         self.perceptual = None
-        if self.perceptual_weight:
-            from fdanyone.nerfstudio.perceptual import VGG19PerceptualLoss
-
-            self.perceptual = VGG19PerceptualLoss(
-                perceptual_weights, perceptual_compute_dtype, include_rgb=perceptual_include_rgb
-            ).to(device)
 
     def __call__(self, image, alpha, target, mask, step=0):
         if image.ndim == 3:
@@ -65,11 +58,16 @@ class Objective:
             image, target = composite(image, alpha, background), composite(target, mask, background)
         terms = {"l1": (image - target).abs().mean(), "mask": (alpha - mask).square().mean()}
         terms["ssim"] = 1 - ssim(image, target)
-        terms["perceptual"] = (
-            self.perceptual(image, target)
-            if self.perceptual and step >= self.perceptual_start_step
-            else image.sum() * 0
-        )
+        if self.perceptual_weight and step >= self.perceptual_start_step:
+            if self.perceptual is None:
+                from fdanyone.nerfstudio.perceptual import VGG19PerceptualLoss
+
+                self.perceptual = VGG19PerceptualLoss(
+                    self.perceptual_weights, self.perceptual_compute_dtype, include_rgb=self.perceptual_include_rgb
+                ).to(self.device)
+            terms["perceptual"] = self.perceptual(image, target)
+        else:
+            terms["perceptual"] = image.sum() * 0
         loss = (
             terms["l1"] * self.l1_weight
             + terms["ssim"] * self.ssim_weight

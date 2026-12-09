@@ -1,5 +1,3 @@
-"""Canonical uniform camera rings and camera serialization."""
-
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
@@ -28,16 +26,13 @@ CAMERA_FRAME = {
     "intrinsics_convention": "pixels with origin at the top-left",
 }
 
-
 def _normalize(vector: np.ndarray) -> np.ndarray:
     norm = float(np.linalg.norm(vector))
     if norm <= 1e-12:
         raise ValueError("Cannot normalize a zero-length direction vector.")
     return vector / norm
 
-
 def look_at_pytorch3d(position: np.ndarray, target: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Return the column-vector w2c used by PyTorch3D's look_at_rotation."""
 
     position = np.asarray(position, dtype=np.float64)
     target = np.asarray(target, dtype=np.float64)
@@ -49,7 +44,6 @@ def look_at_pytorch3d(position: np.ndarray, target: np.ndarray) -> tuple[np.ndar
     translation = -(rotation @ position)
     return rotation, translation
 
-
 def pytorch3d_to_opencv(rotation: np.ndarray, translation: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     rotation_cv = np.asarray(rotation, dtype=np.float64).copy()
     translation_cv = np.asarray(translation, dtype=np.float64).copy()
@@ -57,13 +51,11 @@ def pytorch3d_to_opencv(rotation: np.ndarray, translation: np.ndarray) -> tuple[
     translation_cv[:2] *= -1.0
     return rotation_cv, translation_cv
 
-
 def homogeneous_w2c(rotation: np.ndarray, translation: np.ndarray) -> np.ndarray:
     matrix = np.eye(4, dtype=np.float64)
     matrix[:3, :3] = rotation
     matrix[:3, 3] = translation
     return matrix
-
 
 @dataclass(frozen=True)
 class Camera:
@@ -82,7 +74,6 @@ class Camera:
     def to_dict(self) -> dict:
         return asdict(self)
 
-
 def reference_intrinsics(
     image_height: int,
     image_width: int,
@@ -90,7 +81,6 @@ def reference_intrinsics(
     *,
     focal_normalized: float = FRAMING.reference_focal_normalized,
 ) -> np.ndarray:
-    """Reproduce the renderer's downscale-then-rescale intrinsic construction."""
 
     divisor = 2
     while image_height / divisor > max_render_height:
@@ -108,7 +98,6 @@ def reference_intrinsics(
     intrinsic *= scale
     intrinsic[2, 2] = 1.0
     return intrinsic
-
 
 def camera_ring(
     *,
@@ -129,8 +118,7 @@ def camera_ring(
     front_direction = np.asarray(front_direction, dtype=np.float64)
     front_xz = front_direction[[0, 2]]
     front_azimuth = np.arctan2(front_xz[1], front_xz[0])
-    # Relative yaw zero faces the person's front; start_yaw chooses where the
-    # first camera lies and IDs then advance uniformly through the span.
+
     azimuth_start = front_azimuth + np.pi + np.deg2rad(start_yaw_degrees)
     target = center.copy()
     if radius <= 0:
@@ -173,7 +161,6 @@ def camera_ring(
         )
     return tuple(cameras)
 
-
 def camera_grid(
     *,
     center: np.ndarray,
@@ -187,8 +174,31 @@ def camera_grid(
     yaw_span: int,
     radius: float = FRAMING.reference_radius,
     target_height: float = FRAMING.reference_target_height,
+    layers: tuple[dict, ...] | list[dict] | None = None,
 ) -> tuple[Camera, ...]:
-    """Create a layer-major target camera grid."""
+    if layers is not None:
+        cameras: list[Camera] = []
+        offset = 0
+        for layer_index, layer in enumerate(layers):
+            views = int(layer["views"])
+            cameras.extend(
+                camera_ring(
+                    center=center,
+                    front_direction=front_direction,
+                    K=K,
+                    image_height=image_height,
+                    image_width=image_width,
+                    radius=radius,
+                    target_height=target_height,
+                    spec=CameraConfig(count=views, pitch_degrees=float(layer["pitch"])),
+                    start_yaw_degrees=float(layer["start_yaw"]),
+                    yaw_span_degrees=float(layer["yaw_span"]),
+                    layer_index=layer_index,
+                    camera_id_offset=offset,
+                )
+            )
+            offset += views
+        return tuple(cameras)
 
     return tuple(
         camera
@@ -208,7 +218,6 @@ def camera_grid(
             camera_id_offset=layer_index * views_per_layer,
         )
     )
-
 
 def project_points(points_world: np.ndarray, camera: Camera) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     points = np.asarray(points_world, dtype=np.float64)

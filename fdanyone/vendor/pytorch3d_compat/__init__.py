@@ -1,21 +1,10 @@
-"""Minimal PyTorch3D 0.7.6 compatibility surface for classic GVHMR.
-
-The official GVHMR inference path needs rotation conversions but imports the
-compiled PyTorch3D package through broader training/demo modules. 4DAnyone
-registers this BSD-licensed, inference-only subset when full PyTorch3D is not
-installed, allowing GVHMR and generation to share the same modern PyTorch
-environment.
-"""
-
 from __future__ import annotations
 
 import importlib
 import importlib.util
 import sys
 
-
 def install_if_needed() -> bool:
-    """Expose the compatibility modules as ``pytorch3d`` when it is absent."""
 
     if importlib.util.find_spec("pytorch3d") is not None:
         return False
@@ -33,6 +22,5 @@ def install_if_needed() -> bool:
         }
     )
     return True
-
 
 __all__ = ["install_if_needed"]

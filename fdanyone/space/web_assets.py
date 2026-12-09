@@ -1,5 +1,3 @@
-"""Serve the pinned Web Viewer API with the runtime already in gradio-rerun."""
-
 from __future__ import annotations
 
 import base64
@@ -19,16 +17,14 @@ WASM_SHA256 = "a5119572793205c35f682546b30882152fd3e2869b24c82226f852dfa6db7fe3"
 ASSETS = Path(__file__).with_name("assets")
 _LOCK = threading.Lock()
 
-
 def file_url(path: Path | str, *, revision: str | None = None) -> str:
-    """Relative to the mounted Space, including deployments behind a path prefix."""
-    url = "./gradio_api/file=" + quote(str(Path(path).resolve()), safe="/")
+
+    posix_path = Path(path).resolve().as_posix()
+    url = "./gradio_api/file=" + quote(posix_path, safe="/:")
     return url + "?v=" + quote(revision, safe="") if revision else url
 
-
 def _cache_modules(directory: Path) -> Path:
-    # Version the whole import graph: a query on scene.js would leave its relative
-    # imports cached at their old URLs, mixing code from different Space versions.
+
     files = {path.relative_to(ASSETS): path.read_bytes() for path in sorted(ASSETS.rglob("*.js"))}
     digest = hashlib.sha256()
     for path, data in files.items():
@@ -49,7 +45,6 @@ def _cache_modules(directory: Path) -> Path:
                     raise
     return modules
 
-
 def prepare_web_assets(cache_dir: Path) -> dict:
     import gradio as gr
     import gradio_rerun
@@ -63,7 +58,7 @@ def prepare_web_assets(cache_dir: Path) -> dict:
         if not destination.is_file():
             directory.mkdir(parents=True, exist_ok=True)
             package = Path(gradio_rerun.__file__).parent / "templates/component/index.js"
-            match = re.search(r"data:application/wasm;base64,([A-Za-z0-9+/=]+)", package.read_text())
+            match = re.search(r"data:application/wasm;base64,([A-Za-z0-9+/=]+)", package.read_text(encoding="utf-8"))
             if match is None:
                 raise FourDAnyoneError(
                     "Cannot locate the installed Rerun viewer runtime. Reinstall requirements-gui.txt."
@@ -85,9 +80,8 @@ def prepare_web_assets(cache_dir: Path) -> dict:
         "wasm": file_url(destination),
     }
 
-
 def display_payload(recording: Path, info: dict, *, layout_only: bool = False) -> dict:
-    """Convert only exported cache files into browser media URLs."""
+
     revision = info["recording_id"]
     payload = {
         "recording": file_url(recording, revision=revision),
